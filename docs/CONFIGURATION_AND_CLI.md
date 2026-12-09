@@ -270,7 +270,7 @@ dsp_reverb = 0.35
   - `dsp`: Chips originais enriquecidos com equalização de 3 bandas, alargador estéreo sutil e reverberador Schroeder.
   - `hybrid`: **Substituição por canal, sem blend**: cada canal FM cujo instrumento (hash do patch no `voices.toml`; senão o `mode` do canal no perfil) vai para o SoundFont fica **mudo no chip** (máscara de audição do mixer); instrumentos `chip` ficam no chip. PSG/ruído: `mode` `gm`/`percussion` do perfil = SF2 (mudo no chip), `chip`/`auto` = chip. DAC (vozes/SFX PCM) sempre no chip. O chip restante entra com ganho 1,0 (`chip_level` opcional no `[track]` do perfil) e o SF2 com o makeup fixo.
   - `ost`: Blend global SF2/chip (sem máscara): chip atenuado preservando SFX/DAC. Default 0,18; `chip_blend_ost` no `[track]` do perfil da faixa ou `--audio-chip-blend`.
-- **`sf2`**: Caminho relativo ou absoluto para o arquivo de banco SoundFont 2.
+- **`sf2`**: Caminho relativo ou absoluto para o arquivo de banco SoundFont 2 (padrão incluído: `assets/soundfonts/TimGM6mb.sf2`; recomendação opcional de terceiros para timbres orquestrais mais encorpados: <https://www.musical-artifacts.com/artifacts/2331>).
 - **`profiles_dir`**: Diretório com os mapeamentos TOML de instrumentos para cada uma das faixas do jogo.
 - **`bgm_vol`**: Ganho de volume para a trilha sonora (0.0 a 2.0).
 - **`sfx_vol`**: Ganho de todo o barramento do chip (BGM do chip + SFX + vozes DAC) nos modos `dsp`/`hybrid`/`ost` (0.0 a 2.0). Ver `--audio-sfx-vol`.

@@ -130,7 +130,7 @@ Três abas.
 | Remaster | Recarregar o mapeamento ao vivo (voices.toml e perfis) | `[ec.audio] hot_reload` |
 | Arquivos | SoundFont, `voices.toml`, pasta de perfis | `[ec.audio] sf2`, `voices`, `profiles_dir` |
 
-A aba Arquivos mostra o status do SoundFont (✓ encontrado / ✗ ausente; padrão `assets\soundfonts\TimGM6mb.sf2`). Sem ele, `hybrid` e `ost` voltam para o DSP.
+A aba Arquivos mostra o status do SoundFont (✓ encontrado / ✗ ausente; padrão `assets\soundfonts\TimGM6mb.sf2`). Sem ele, `hybrid` e `ost` voltam para o DSP. Para timbres orquestrais de maior fidelidade (opcional, download externo não distribuído com o jogo), recomenda-se o SoundFont de terceiros em <https://www.musical-artifacts.com/artifacts/2331> — basta baixar o arquivo `.sf2` e apontá-lo em **Áudio → Arquivos → SoundFont (SF2)**.
 
 ### 3.4 Estúdio de Remaster
 

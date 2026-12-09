@@ -50,7 +50,7 @@ Recompilação estática de **Eternal Champions** (Sega Genesis / Mega Drive, 19
   - `dsp`: o som original do chip com tratamento de estúdio;
   - `hybrid`: troca canal a canal os instrumentos FM do YM2612 por instrumentos de SoundFont;
   - `ost`: mistura a versão SoundFont com o chip original.
-- **Mapeamento por instrumento:** cada patch FM é identificado por hash (`voices.toml`) e cada música tem um perfil próprio. O SoundFont TimGM6mb vem incluído.
+- **Mapeamento por instrumento:** cada patch FM é identificado por hash (`voices.toml`) e cada música tem um perfil próprio. O SoundFont TimGM6mb vem incluído; para timbres orquestrais mais ricos, recomenda-se opcionalmente baixar o SoundFont de terceiros em [Musical Artifacts #2331](https://www.musical-artifacts.com/artifacts/2331) e selecioná-lo no launcher (Áudio → Arquivos → SoundFont) ou via `--audio-sf2`.
 - **Ajustes:** reverb, volume da música e do chip, mistura chip/SoundFont e recarga ao vivo do mapeamento (`hot_reload`).
 - **Estúdio de Remaster** no launcher:
   - edita o mapeamento dos 52 instrumentos FM e dos canais PSG/ruído/DAC de cada uma das 17 músicas;
