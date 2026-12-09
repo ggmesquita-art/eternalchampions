@@ -3,7 +3,7 @@
 #   ./install.sh                 instala em ~/.local/share/eternalchampions-recomp
 #   ./install.sh --rom ARQUIVO   tambem copia a ROM (US) e ja deixa configurada
 #   ./install.sh --uninstall     remove os arquivos instalados (mantem saves/configuracoes em app/)
-# Dependencias: SDL2 e libpng (Debian/Ubuntu: sudo apt install libsdl2-2.0-0 libpng16-16t64 zenity).
+# Dependencias: libpng (Debian/Ubuntu: sudo apt install libpng16-16t64 zenity; SDL3 embutida).
 set -e
 HERE="$(cd "$(dirname "$0")" && pwd)"
 DATA="${XDG_DATA_HOME:-$HOME/.local/share}/eternalchampions-recomp"
@@ -37,6 +37,6 @@ if [ -n "$ROM" ]; then
 fi
 
 echo "Instalado. Abra \"Eternal Champions Recomp\" no menu de aplicativos ou rode: $BIN/eternalchampions-recomp"
-for lib in libSDL2-2.0.so.0 libpng16.so.16; do
-    ldconfig -p 2>/dev/null | grep -q "$lib" || echo "Aviso: $lib nao encontrada; instale SDL2 e libpng pelo gerenciador de pacotes." >&2
+for lib in libpng16.so.16; do
+    ldconfig -p 2>/dev/null | grep -q "$lib" || echo "Aviso: $lib nao encontrada; instale libpng pelo gerenciador de pacotes." >&2
 done

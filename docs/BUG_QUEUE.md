@@ -162,8 +162,7 @@
 
 ## 4. Pendências de escopo (não-bugs)
 
-- [ ] **Movelist:** extração sequencial dos golpes começando pelo EC
-  (formato bruto markdown em `docs/movements/`, ver `README.md` local).
+- [ ] **Movelist:** em andamento em `docs/movements/` (`F4.2`).
 - [ ] **Áudio:** extração das músicas/efeitos (trilhas do driver Z80
   YM2612/SN76489 + amostras PCM DAC) para remasterização — captura
   (`GEN_DEV_TRACE`) e conversor `chip_ring_to_vgm.py` prontos
@@ -171,3 +170,8 @@
 - [ ] **Expansão Sega CD (`M8`)** — adiada por decisão de escopo; `.chd` e
   BIOS já em `roms/`.
 - [ ] **Latência/qualidade B+ em Windows nativo** — revalidação.
+
+## 5. Auditoria F4.1 (2026-12-06) — State 14 1P & Stall DMA `3402866`
+
+- **State 14 (1P original sem `--unlock-boss`):** auditado em `game/ec_boss.c` (`ec_boss_instruction_hook`, `ec_boss_vblank` e `ec_boss_apply_rom_patches` estritamente protegidos por `s_unlock_boss != 0`) e validado dinamicamente com `12_holo_trainer_s14.ecm` (`det=0/65536`, `interp_diff=0/65536`, `misses=(0,0,0,0)`) + saída via pause (`F3` `EXIT TO MENU`) retornando ao Estado 1 (`Main Menu`) com paleta íntegra.
+- **Stall DMA `3402866` (`segagenesisrecomp/runner/video/genesis_vdp.c`, `dma_run_68k_to_vdp`):** a taxa fixa `205u` do commit `3402866` havia sido aplicada antes da correção do RTS/JSR de pilha do `m68k_interp` (`m68k-recomp-core` `2666e9f`). Ao reverter para a taxa dependente de raster fiel ao hardware (`205u`/`166u` em blank vs `18u`/`16u` em display ativo), todos os `17/17` filmes da suíte passaram com `det=0/65536`, `interp_diff=0/65536`, `misses=(0,0,0,0)` e `WS 16:9 wram_diff=0/65536` — taxa dependente de raster mantida.

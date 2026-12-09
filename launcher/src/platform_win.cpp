@@ -1,14 +1,15 @@
 // Dialogos nativos do Windows (comdlg32 / shell32). Titulos e filtros chegam em UTF-8.
 #include "platform.h"
-#include <SDL_syswm.h>
+#include <SDL3/SDL.h>
+#include <windows.h>
 #include <commdlg.h>
 #include <shlobj.h>
-#include <windows.h>
 
 static HWND owner_of(App& app) {
-    SDL_SysWMinfo wm;
-    SDL_VERSION(&wm.version);
-    return SDL_GetWindowWMInfo(app.render.window, &wm) ? wm.info.win.window : nullptr;
+    if (!app.render.window) return nullptr;
+    return static_cast<HWND>(SDL_GetPointerProperty(
+        SDL_GetWindowProperties(app.render.window),
+        SDL_PROP_WINDOW_WIN32_HWND_POINTER, nullptr));
 }
 
 static std::wstring widen(const std::string& s) {

@@ -1,7 +1,7 @@
 # ROADMAP.md — EternalRecomp (v2.0)
 
 > **Estado:** Reconstruído em **2026-11-23** a partir do histórico verificado (`docs/PROGRESS.md`, `docs/BUG_QUEUE.md`, commits até `939e69c` / `segagenesisrecomp@89e3bee`, working tree gráfico/áudio atual e `LAST_STATUS_AGY1.md`).
-> **Fila executável ativa:** [`task.md`](task.md) (TASK.md) · **Arquitetura base:** [`DESIGN.md`](DESIGN.md) · **Widescreen:** [`docs/widescreen.md`](docs/widescreen.md).
+> **Fila executável ativa:** [`TASK.md`](../TASK.md) · **Arquitetura base:** [`DESIGN.md`](DESIGN.md) · **Widescreen:** [`docs/widescreen.md`](docs/widescreen.md).
 > **Foco estratégico atual:** **(1) Aperfeiçoamento da Renderização Gráfica**, **(2) Suporte a Shaders Modulares** e **(3) Remasterização da Trilha Sonora**, preservando `0/65536` bytes de divergência na WRAM e 100% de fidelidade de gameplay/hitboxes.
 
 ---

@@ -2,7 +2,7 @@
 
 > Frontend próprio do projeto, separado do executável do jogo, para configurar **todas** as opções, escolher a ROM e iniciar a partida. O visual vem das telas do jogo: menu principal sobre pedra marmorizada turquesa e abertura em roxo crepuscular com os lutadores.
 
-**Estado das fases (2026-11-25)** — guia de uso em [`docs/LAUNCHER.md`](../docs/LAUNCHER.md); detalhe das entregas em `task.md` (seção 3b).
+**Estado das fases (2026-11-25)** — guia de uso em [`docs/LAUNCHER.md`](../docs/LAUNCHER.md); detalhe das entregas em `TASK.md` (seção 4).
 
 | Fase | Estado |
 |---|---|

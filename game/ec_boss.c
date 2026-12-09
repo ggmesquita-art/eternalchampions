@@ -224,6 +224,16 @@ int ec_boss_is_enabled(void)
     return s_unlock_boss;
 }
 
+uint8_t ec_boss_get_form(int slot)
+{
+    if (!s_unlock_boss || (slot != 0 && slot != 1))
+        return 0u;
+    uint16_t a5 = (slot == 0) ? 0xAB86u : 0xAA52u;
+    if (is_cpu_sanctuary_boss(a5))
+        return 0u;
+    return (s_ec_form[slot] < 5u) ? s_ec_form[slot] : 0u;
+}
+
 void ec_boss_reset(void)
 {
     s_ec_form[0] = 0u;

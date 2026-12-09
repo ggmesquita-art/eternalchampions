@@ -8,8 +8,8 @@ $stage = Join-Path $root 'packaging\out\windows\stage'
 if (Test-Path $stage) { Remove-Item -Recurse -Force $stage }
 New-Item -ItemType Directory -Force $stage | Out-Null
 
-# Binarios + DLLs do build (SDL2/libpng/zlib vindos do SDL2 VC e do vcpkg)
-foreach ($f in 'EternalChampions.exe','EternalChampionsRecomp.exe','SDL2.dll','libpng16.dll','libz.dll') {
+# Binarios + DLLs do build (SDL3 via FetchContent/system e libpng/zlib do vcpkg)
+foreach ($f in 'EternalChampions.exe','EternalChampionsRecomp.exe','SDL3.dll','libpng16.dll','libz.dll') {
     $p = Join-Path $build $f
     if (-not (Test-Path $p)) { throw "faltando $p (rode o build antes)" }
     Copy-Item $p $stage

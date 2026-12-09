@@ -22,6 +22,11 @@ P="$WORK/payload"
 mkdir -p "$P/assets/audio_remaster" "$P/tools/launcher" "$P/roms" "$P/docs" "$P/licenses"
 install -m755 "$BUILD_DIR/EternalChampions" "$BUILD_DIR/EternalChampionsRecomp" "$P/"
 strip "$P/EternalChampions" "$P/EternalChampionsRecomp"
+for sdl_dir in "$BUILD_DIR" "$BUILD_DIR/_deps/sdl3-build"; do
+    for so in "$sdl_dir"/libSDL3.so*; do
+        [[ -e "$so" ]] && cp -a "$so" "$P/"
+    done
+done
 cp -R "$ROOT/assets/shaders" "$P/assets/shaders"
 git_ ls-files -- 'assets/audio_remaster/*.toml' | while read -r f; do
     rel="${f#assets/audio_remaster/}"
@@ -78,7 +83,7 @@ Version: $VERSION
 Architecture: amd64
 Maintainer: ggmesquita-art <ggmesquita-art@users.noreply.github.com>
 Installed-Size: $SIZE_KB
-Depends: libc6 (>= 2.39), libstdc++6, libgcc-s1, libsdl2-2.0-0, libpng16-16t64 | libpng16-16, zlib1g
+Depends: libc6 (>= 2.39), libstdc++6, libgcc-s1, libpng16-16t64 | libpng16-16, zlib1g
 Recommends: zenity | kdialog, fonts-dejavu-core
 Suggests: python3, python3-numpy, python3-pil
 Section: games

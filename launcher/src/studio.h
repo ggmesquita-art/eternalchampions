@@ -18,7 +18,7 @@
 #include <vector>
 
 class App;
-struct SDL_AudioDevice;
+struct SDL_AudioStream;
 
 struct StudioPaths {
     std::filesystem::path root;          // raiz do repo/instalacao (cwd do jogo)
@@ -164,7 +164,7 @@ private:
 
     // audio
     bool headless_ = false;
-    unsigned dev_id_ = 0;               // so a thread principal abre/fecha/le
+    SDL_AudioStream* stream_ = nullptr; // so a thread principal abre/fecha/le
     std::atomic<bool> playing_{false};
     std::atomic<bool> ab_original_{false};
     float ab_mix_ = 0;

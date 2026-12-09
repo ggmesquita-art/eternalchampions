@@ -1,6 +1,6 @@
 # Fase 1 — Disassembly Reconstruível (`M1`)
 
-> Extraído de [DESIGN.md](../DESIGN.md). Progresso ativo em [task.md](../task.md) e [PROGRESS.md](PROGRESS.md).
+> Extraído de [DESIGN.md](../DESIGN.md). Progresso ativo em [TASK.md](../TASK.md) e [PROGRESS.md](PROGRESS.md).
 
 ## 6. Fase 1: Disassembly reconstruível
 

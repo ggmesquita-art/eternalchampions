@@ -42,20 +42,20 @@ PCfg defaults(int p) {
     c.pad_type = (p < 2) ? 1 : 0;   // o jogo forca 6 botoes em P1/P2 (ec_on_post_reset)
     if (p == 0) {
         c.device = 3;
-        set(B_UP, SDL_SCANCODE_UP, btn(SDL_CONTROLLER_BUTTON_DPAD_UP)); set(B_DOWN, SDL_SCANCODE_DOWN, btn(SDL_CONTROLLER_BUTTON_DPAD_DOWN));
-        set(B_LEFT, SDL_SCANCODE_LEFT, btn(SDL_CONTROLLER_BUTTON_DPAD_LEFT)); set(B_RIGHT, SDL_SCANCODE_RIGHT, btn(SDL_CONTROLLER_BUTTON_DPAD_RIGHT));
-        set(B_A, SDL_SCANCODE_Z, btn(SDL_CONTROLLER_BUTTON_X)); set(B_B, SDL_SCANCODE_X, btn(SDL_CONTROLLER_BUTTON_A));
-        set(B_C, SDL_SCANCODE_C, btn(SDL_CONTROLLER_BUTTON_B)); set(B_START, SDL_SCANCODE_RETURN, btn(SDL_CONTROLLER_BUTTON_START));
-        set(B_X, SDL_SCANCODE_A, btn(SDL_CONTROLLER_BUTTON_Y)); set(B_Y, SDL_SCANCODE_S, btn(SDL_CONTROLLER_BUTTON_LEFTSHOULDER));
-        set(B_Z, SDL_SCANCODE_D, btn(SDL_CONTROLLER_BUTTON_RIGHTSHOULDER)); set(B_MODE, SDL_SCANCODE_BACKSPACE, btn(SDL_CONTROLLER_BUTTON_BACK));
+        set(B_UP, SDL_SCANCODE_UP, btn(SDL_GAMEPAD_BUTTON_DPAD_UP)); set(B_DOWN, SDL_SCANCODE_DOWN, btn(SDL_GAMEPAD_BUTTON_DPAD_DOWN));
+        set(B_LEFT, SDL_SCANCODE_LEFT, btn(SDL_GAMEPAD_BUTTON_DPAD_LEFT)); set(B_RIGHT, SDL_SCANCODE_RIGHT, btn(SDL_GAMEPAD_BUTTON_DPAD_RIGHT));
+        set(B_A, SDL_SCANCODE_Z, btn(SDL_GAMEPAD_BUTTON_WEST)); set(B_B, SDL_SCANCODE_X, btn(SDL_GAMEPAD_BUTTON_SOUTH));
+        set(B_C, SDL_SCANCODE_C, btn(SDL_GAMEPAD_BUTTON_EAST)); set(B_START, SDL_SCANCODE_RETURN, btn(SDL_GAMEPAD_BUTTON_START));
+        set(B_X, SDL_SCANCODE_A, btn(SDL_GAMEPAD_BUTTON_NORTH)); set(B_Y, SDL_SCANCODE_S, btn(SDL_GAMEPAD_BUTTON_LEFT_SHOULDER));
+        set(B_Z, SDL_SCANCODE_D, btn(SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER)); set(B_MODE, SDL_SCANCODE_BACKSPACE, btn(SDL_GAMEPAD_BUTTON_BACK));
     } else if (p == 1) {
         c.device = 0;
-        set(B_UP, SDL_SCANCODE_I, btn(SDL_CONTROLLER_BUTTON_DPAD_UP)); set(B_DOWN, SDL_SCANCODE_K, btn(SDL_CONTROLLER_BUTTON_DPAD_DOWN));
-        set(B_LEFT, SDL_SCANCODE_J, btn(SDL_CONTROLLER_BUTTON_DPAD_LEFT)); set(B_RIGHT, SDL_SCANCODE_L, btn(SDL_CONTROLLER_BUTTON_DPAD_RIGHT));
-        set(B_A, SDL_SCANCODE_N, btn(SDL_CONTROLLER_BUTTON_X)); set(B_B, SDL_SCANCODE_M, btn(SDL_CONTROLLER_BUTTON_A));
-        set(B_C, SDL_SCANCODE_COMMA, btn(SDL_CONTROLLER_BUTTON_B)); set(B_START, SDL_SCANCODE_RSHIFT, btn(SDL_CONTROLLER_BUTTON_START));
-        set(B_X, SDL_SCANCODE_U, btn(SDL_CONTROLLER_BUTTON_Y)); set(B_Y, SDL_SCANCODE_O, btn(SDL_CONTROLLER_BUTTON_LEFTSHOULDER));
-        set(B_Z, SDL_SCANCODE_P, btn(SDL_CONTROLLER_BUTTON_RIGHTSHOULDER)); set(B_MODE, SDL_SCANCODE_SLASH, btn(SDL_CONTROLLER_BUTTON_BACK));
+        set(B_UP, SDL_SCANCODE_I, btn(SDL_GAMEPAD_BUTTON_DPAD_UP)); set(B_DOWN, SDL_SCANCODE_K, btn(SDL_GAMEPAD_BUTTON_DPAD_DOWN));
+        set(B_LEFT, SDL_SCANCODE_J, btn(SDL_GAMEPAD_BUTTON_DPAD_LEFT)); set(B_RIGHT, SDL_SCANCODE_L, btn(SDL_GAMEPAD_BUTTON_DPAD_RIGHT));
+        set(B_A, SDL_SCANCODE_N, btn(SDL_GAMEPAD_BUTTON_WEST)); set(B_B, SDL_SCANCODE_M, btn(SDL_GAMEPAD_BUTTON_SOUTH));
+        set(B_C, SDL_SCANCODE_COMMA, btn(SDL_GAMEPAD_BUTTON_EAST)); set(B_START, SDL_SCANCODE_RSHIFT, btn(SDL_GAMEPAD_BUTTON_START));
+        set(B_X, SDL_SCANCODE_U, btn(SDL_GAMEPAD_BUTTON_NORTH)); set(B_Y, SDL_SCANCODE_O, btn(SDL_GAMEPAD_BUTTON_LEFT_SHOULDER));
+        set(B_Z, SDL_SCANCODE_P, btn(SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER)); set(B_MODE, SDL_SCANCODE_SLASH, btn(SDL_GAMEPAD_BUTTON_BACK));
     } else {
         c = defaults(0);
         c.device = 2;
@@ -212,7 +212,7 @@ const Preset kPresets[] = {
 };
 
 bool uses_hotkey_buttons(const PCfg& c) {
-    auto hot = [](int code) { return code == SDL_CONTROLLER_BUTTON_LEFTSHOULDER || code == SDL_CONTROLLER_BUTTON_RIGHTSHOULDER || code == SDL_CONTROLLER_BUTTON_BACK; };
+    auto hot = [](int code) { return code == SDL_GAMEPAD_BUTTON_LEFT_SHOULDER || code == SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER || code == SDL_GAMEPAD_BUTTON_BACK; };
     for (int b = 0; b < NB; ++b) if (c.pad[b].kind == 1 && hot(c.pad[b].code)) return true;
     for (auto& k : c.combo) if (k.kind == 1 && hot(k.code)) return true;
     return false;
@@ -227,20 +227,20 @@ void apply_preset_cfg(App& a, int p, const std::string& id) {
     Combo extra[8];
     if (id == "arcade" || id == "stick") {
         c.pad_type = 1;
-        c.pad[B_X] = btn(SDL_CONTROLLER_BUTTON_X);
-        c.pad[B_Y] = btn(SDL_CONTROLLER_BUTTON_Y);
+        c.pad[B_X] = btn(SDL_GAMEPAD_BUTTON_WEST);
+        c.pad[B_Y] = btn(SDL_GAMEPAD_BUTTON_NORTH);
         if (id == "arcade") {
-            c.pad[B_Z] = btn(SDL_CONTROLLER_BUTTON_RIGHTSHOULDER);
-            c.pad[B_A] = btn(SDL_CONTROLLER_BUTTON_A);
-            c.pad[B_B] = btn(SDL_CONTROLLER_BUTTON_B);
-            c.pad[B_C] = Bind{2, SDL_CONTROLLER_AXIS_TRIGGERRIGHT, 1};
-            extra[0] = Combo{1, SDL_CONTROLLER_BUTTON_LEFTSHOULDER, 0, kBit[B_X] | kBit[B_A]};
-            extra[1] = Combo{2, SDL_CONTROLLER_AXIS_TRIGGERLEFT, 1, kBit[B_Z] | kBit[B_C]};
+            c.pad[B_Z] = btn(SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER);
+            c.pad[B_A] = btn(SDL_GAMEPAD_BUTTON_SOUTH);
+            c.pad[B_B] = btn(SDL_GAMEPAD_BUTTON_EAST);
+            c.pad[B_C] = Bind{2, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER, 1};
+            extra[0] = Combo{1, SDL_GAMEPAD_BUTTON_LEFT_SHOULDER, 0, kBit[B_X] | kBit[B_A]};
+            extra[1] = Combo{2, SDL_GAMEPAD_AXIS_LEFT_TRIGGER, 1, kBit[B_Z] | kBit[B_C]};
         } else {
-            c.pad[B_Z] = btn(SDL_CONTROLLER_BUTTON_LEFTSHOULDER);
-            c.pad[B_A] = btn(SDL_CONTROLLER_BUTTON_A);
-            c.pad[B_B] = btn(SDL_CONTROLLER_BUTTON_B);
-            c.pad[B_C] = btn(SDL_CONTROLLER_BUTTON_RIGHTSHOULDER);
+            c.pad[B_Z] = btn(SDL_GAMEPAD_BUTTON_LEFT_SHOULDER);
+            c.pad[B_A] = btn(SDL_GAMEPAD_BUTTON_SOUTH);
+            c.pad[B_B] = btn(SDL_GAMEPAD_BUTTON_EAST);
+            c.pad[B_C] = btn(SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER);
         }
     } else if (id == "teclado") {
         c.pad_type = 1;
@@ -325,30 +325,30 @@ struct PadSpot { float x, y, r; };
 bool pad_spot(float cx, float cy, int kind, int code, int dir, PadSpot& s) {
     if (kind == 1) {
         switch (code) {
-        case SDL_CONTROLLER_BUTTON_A: s = {cx + 118, cy + 2, 14}; return true;
-        case SDL_CONTROLLER_BUTTON_B: s = {cx + 146, cy - 18, 14}; return true;
-        case SDL_CONTROLLER_BUTTON_X: s = {cx + 90, cy - 18, 14}; return true;
-        case SDL_CONTROLLER_BUTTON_Y: s = {cx + 118, cy - 38, 14}; return true;
-        case SDL_CONTROLLER_BUTTON_BACK: s = {cx - 26, cy - 22, 10}; return true;
-        case SDL_CONTROLLER_BUTTON_GUIDE: s = {cx, cy - 36, 10}; return true;
-        case SDL_CONTROLLER_BUTTON_START: s = {cx + 26, cy - 22, 10}; return true;
-        case SDL_CONTROLLER_BUTTON_LEFTSTICK: s = {cx - 118, cy - 18, 26}; return true;
-        case SDL_CONTROLLER_BUTTON_RIGHTSTICK: s = {cx + 56, cy + 34, 24}; return true;
-        case SDL_CONTROLLER_BUTTON_LEFTSHOULDER: s = {cx - 128, cy - 64, 15}; return true;
-        case SDL_CONTROLLER_BUTTON_RIGHTSHOULDER: s = {cx + 128, cy - 64, 15}; return true;
-        case SDL_CONTROLLER_BUTTON_DPAD_UP: s = {cx - 56, cy + 12, 11}; return true;
-        case SDL_CONTROLLER_BUTTON_DPAD_DOWN: s = {cx - 56, cy + 56, 11}; return true;
-        case SDL_CONTROLLER_BUTTON_DPAD_LEFT: s = {cx - 78, cy + 34, 11}; return true;
-        case SDL_CONTROLLER_BUTTON_DPAD_RIGHT: s = {cx - 34, cy + 34, 11}; return true;
+        case SDL_GAMEPAD_BUTTON_SOUTH: s = {cx + 118, cy + 2, 14}; return true;
+        case SDL_GAMEPAD_BUTTON_EAST: s = {cx + 146, cy - 18, 14}; return true;
+        case SDL_GAMEPAD_BUTTON_WEST: s = {cx + 90, cy - 18, 14}; return true;
+        case SDL_GAMEPAD_BUTTON_NORTH: s = {cx + 118, cy - 38, 14}; return true;
+        case SDL_GAMEPAD_BUTTON_BACK: s = {cx - 26, cy - 22, 10}; return true;
+        case SDL_GAMEPAD_BUTTON_GUIDE: s = {cx, cy - 36, 10}; return true;
+        case SDL_GAMEPAD_BUTTON_START: s = {cx + 26, cy - 22, 10}; return true;
+        case SDL_GAMEPAD_BUTTON_LEFT_STICK: s = {cx - 118, cy - 18, 26}; return true;
+        case SDL_GAMEPAD_BUTTON_RIGHT_STICK: s = {cx + 56, cy + 34, 24}; return true;
+        case SDL_GAMEPAD_BUTTON_LEFT_SHOULDER: s = {cx - 128, cy - 64, 15}; return true;
+        case SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER: s = {cx + 128, cy - 64, 15}; return true;
+        case SDL_GAMEPAD_BUTTON_DPAD_UP: s = {cx - 56, cy + 12, 11}; return true;
+        case SDL_GAMEPAD_BUTTON_DPAD_DOWN: s = {cx - 56, cy + 56, 11}; return true;
+        case SDL_GAMEPAD_BUTTON_DPAD_LEFT: s = {cx - 78, cy + 34, 11}; return true;
+        case SDL_GAMEPAD_BUTTON_DPAD_RIGHT: s = {cx - 34, cy + 34, 11}; return true;
         }
     } else if (kind == 2) {
         switch (code) {
-        case SDL_CONTROLLER_AXIS_LEFTX: s = {cx - 118 + dir * 18, cy - 18, 12}; return true;
-        case SDL_CONTROLLER_AXIS_LEFTY: s = {cx - 118, cy - 18 + dir * 18, 12}; return true;
-        case SDL_CONTROLLER_AXIS_RIGHTX: s = {cx + 56 + dir * 16, cy + 34, 12}; return true;
-        case SDL_CONTROLLER_AXIS_RIGHTY: s = {cx + 56, cy + 34 + dir * 16, 12}; return true;
-        case SDL_CONTROLLER_AXIS_TRIGGERLEFT: s = {cx - 128, cy - 87, 13}; return true;
-        case SDL_CONTROLLER_AXIS_TRIGGERRIGHT: s = {cx + 128, cy - 87, 13}; return true;
+        case SDL_GAMEPAD_AXIS_LEFTX: s = {cx - 118 + dir * 18, cy - 18, 12}; return true;
+        case SDL_GAMEPAD_AXIS_LEFTY: s = {cx - 118, cy - 18 + dir * 18, 12}; return true;
+        case SDL_GAMEPAD_AXIS_RIGHTX: s = {cx + 56 + dir * 16, cy + 34, 12}; return true;
+        case SDL_GAMEPAD_AXIS_RIGHTY: s = {cx + 56, cy + 34 + dir * 16, 12}; return true;
+        case SDL_GAMEPAD_AXIS_LEFT_TRIGGER: s = {cx - 128, cy - 87, 13}; return true;
+        case SDL_GAMEPAD_AXIS_RIGHT_TRIGGER: s = {cx + 128, cy - 87, 13}; return true;
         }
     }
     return false;
@@ -378,7 +378,7 @@ void draw_phys_pad(App& app, float cx, float cy, int fam, const std::vector<std:
         fill_circle(r, f.x, f.y, 14, fam == 1 ? Color::hex(0x20252d) : fc[f.code]);
         draw_label(app, f.x, f.y, pad_btn_name(fam, f.code), Color::hex(0xffffff), 0.45f);
     }
-    for (int code : {SDL_CONTROLLER_BUTTON_BACK, SDL_CONTROLLER_BUTTON_GUIDE, SDL_CONTROLLER_BUTTON_START}) {
+    for (int code : {SDL_GAMEPAD_BUTTON_BACK, SDL_GAMEPAD_BUTTON_GUIDE, SDL_GAMEPAD_BUTTON_START}) {
         PadSpot s; pad_spot(cx, cy, 1, code, 0, s);
         fill_circle(r, s.x, s.y, 8, kBtnD);
     }
@@ -804,14 +804,14 @@ private:
         if (app.shot_mode) return kBit[B_A] | kBit[B_X] | kBit[B_Y];   // captura de tela: exemplo
         const PCfg& c = pc_;
         unsigned m = 0;
-        const Uint8* ks = SDL_GetKeyboardState(nullptr);
-        if (c.device & 1) for (int b = 0; b < NB; ++b) { int sc = c.key[b]; if (sc > 0 && sc < SDL_NUM_SCANCODES && ks[sc]) m |= kBit[b]; }
-        SDL_GameController* pad = app.input.pad(player_);
+        const bool* ks = SDL_GetKeyboardState(nullptr);
+        if (c.device & 1) for (int b = 0; b < NB; ++b) { int sc = c.key[b]; if (sc > 0 && sc < SDL_SCANCODE_COUNT && ks[sc]) m |= kBit[b]; }
+        SDL_Gamepad* pad = app.input.pad(player_);
         int dz = std::min(100, std::max(0, c.deadzone)) * 32767 / 100;
         auto held = [&](int kind, int code, int dir) {
             if (!pad) return false;
-            if (kind == 1) return SDL_GameControllerGetButton(pad, (SDL_GameControllerButton)code) != 0;
-            int v = SDL_GameControllerGetAxis(pad, (SDL_GameControllerAxis)code);
+            if (kind == 1) return SDL_GetGamepadButton(pad, (SDL_GamepadButton)code);
+            int v = SDL_GetGamepadAxis(pad, (SDL_GamepadAxis)code);
             return dir < 0 ? v < -dz : v > dz;
         };
         if (c.device & 2) {
@@ -820,7 +820,7 @@ private:
                 if (c.pad[b].kind && held(c.pad[b].kind, c.pad[b].code, c.pad[b].dir)) m |= kBit[b];
             }
             if (pad) {
-                int lx = SDL_GameControllerGetAxis(pad, SDL_CONTROLLER_AXIS_LEFTX), ly = SDL_GameControllerGetAxis(pad, SDL_CONTROLLER_AXIS_LEFTY);
+                int lx = SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_LEFTX), ly = SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_LEFTY);
                 if (lx < -dz) m |= kBit[B_LEFT]; if (lx > dz) m |= kBit[B_RIGHT];
                 if (ly < -dz) m |= kBit[B_UP]; if (ly > dz) m |= kBit[B_DOWN];
             }
@@ -829,7 +829,7 @@ private:
             const Combo& cb = c.combo[k];
             if (!cb.dest) continue;
             bool h = false;
-            if (cb.kind == 3) h = (c.device & 1) && cb.code > 0 && cb.code < SDL_NUM_SCANCODES && ks[cb.code];
+            if (cb.kind == 3) h = (c.device & 1) && cb.code > 0 && cb.code < SDL_SCANCODE_COUNT && ks[cb.code];
             else h = (c.device & 2) && held(cb.kind == 1 ? 1 : 2, cb.code, cb.dir);
             if (h) m |= cb.dest;
         }
@@ -843,11 +843,11 @@ private:
         return m;
     }
     void live_marks(App& app, std::vector<std::array<int, 3>>& marks) {
-        if (app.shot_mode) { marks.push_back({1, SDL_CONTROLLER_BUTTON_RIGHTSHOULDER, 0}); return; }
-        SDL_GameController* pad = app.input.pad(player_);
+        if (app.shot_mode) { marks.push_back({1, SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER, 0}); return; }
+        SDL_Gamepad* pad = app.input.pad(player_);
         if (!pad) return;
-        for (int b = 0; b < 15; ++b) if (SDL_GameControllerGetButton(pad, (SDL_GameControllerButton)b)) marks.push_back({1, b, 0});
-        for (int a = 0; a < 6; ++a) { int v = SDL_GameControllerGetAxis(pad, (SDL_GameControllerAxis)a); if (v > 16000) marks.push_back({2, a, 1}); if (v < -16000) marks.push_back({2, a, -1}); }
+        for (int b = 0; b < 15; ++b) if (SDL_GetGamepadButton(pad, (SDL_GamepadButton)b)) marks.push_back({1, b, 0});
+        for (int a = 0; a < 6; ++a) { int v = SDL_GetGamepadAxis(pad, (SDL_GamepadAxis)a); if (v > 16000) marks.push_back({2, a, 1}); if (v < -16000) marks.push_back({2, a, -1}); }
     }
     void draw_test(App& app) {
         Render& rd = app.render; Theme& th = app.theme;

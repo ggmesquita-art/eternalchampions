@@ -6,6 +6,7 @@
 
 void ec_boss_set_enabled(int enabled);
 int  ec_boss_is_enabled(void);
+uint8_t ec_boss_get_form(int slot);
 void ec_boss_reset(void);
 void ec_boss_apply_rom_patches(void);
 void ec_boss_vblank(void);

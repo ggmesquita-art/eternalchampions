@@ -17,7 +17,10 @@
 #include "audio/mixer.h"
 #include "ec_audio.h"
 #include "ec_boss.h"
+#include "ec_framegen.h"
 #include "ec_hd.h"
+#include "ec_hud_names.h"
+#include "ec_pause.h"
 #include "ec_shader_chain.h"
 #include "ec_video.h"
 #include "game_spec.h"
@@ -133,7 +136,8 @@ static int ec_audio_cli_number(const char *key, const char *val, void (*setter)(
 enum {
     EC_CLI_BPLUS_ENABLED = 1 << 0, EC_CLI_BPLUS_MODEL = 1 << 1, EC_CLI_BPLUS_BACKEND = 1 << 2,
     EC_CLI_BPLUS_DEDITHER = 1 << 3, EC_CLI_BPLUS_INTENSITY = 1 << 4, EC_CLI_BPLUS_BUDGET = 1 << 5,
-    EC_CLI_HD_MANIFEST = 1 << 6, EC_CLI_HD_MODE = 1 << 7
+    EC_CLI_HD_MANIFEST = 1 << 6, EC_CLI_HD_MODE = 1 << 7, EC_CLI_FRAMEGEN = 1 << 8,
+    EC_CLI_HUD_NAMES = 1 << 9
 };
 static unsigned s_enh_cli_bits = 0;
 
@@ -199,8 +203,9 @@ static void ec_ini_enhance_key(const char *section, const char *key, const char 
             ec_video_set_bplus_model(path);
         } else if (strcmp(key, "backend") == 0) {
             if (s_enh_cli_bits & EC_CLI_BPLUS_BACKEND || ec_env_set("EC_BPLUS_BACKEND")) return;
-            if (!strcmp(val, "auto") || !strcmp(val, "cuda") || !strcmp(val, "gl")) ec_video_set_bplus_backend(val);
-            else fprintf(stderr, "[EC] settings.ini [ec.bplus] backend invalido: '%s' (auto|cuda|gl)\n", val);
+            if (!strcmp(val, "auto") || !strcmp(val, "gpu") || !strcmp(val, "sdl_gpu") ||
+                !strcmp(val, "cuda") || !strcmp(val, "gl")) ec_video_set_bplus_backend(val);
+            else fprintf(stderr, "[EC] settings.ini [ec.bplus] backend invalido: '%s' (auto|gpu|cuda)\n", val);
         } else if (strcmp(key, "dedither") == 0) {
             if (s_enh_cli_bits & EC_CLI_BPLUS_DEDITHER || ec_env_set("EC_BPLUS_DEDITHER")) return;
             if (!strcmp(val, "off") || !strcmp(val, "cbod") || !strcmp(val, "both")) ec_video_set_bplus_dedither(val);
@@ -252,6 +257,8 @@ static void ec_load_settings(const char *settings_path)
     int in_audio_section = 0;
     int in_video_section = 0;
     const char *enh_section = NULL;   /* "bplus" | "hd" | "game" */
+    char ini_hd_manifest[1024] = {0};
+    int ini_hd_mode_seen = 0;
     char line_buf[1280];
     while (fgets(line_buf, (int)sizeof(line_buf), fp) != NULL) {
         char *line = ec_ini_trim(line_buf);
@@ -278,8 +285,15 @@ static void ec_load_settings(const char *settings_path)
 
         if (enh_section) {
             char *ev = ec_ini_clean_value(val);
-            if (*ev)
-                ec_ini_enhance_key(enh_section, key, ev);
+            if (*ev) {
+                if (strcmp(enh_section, "hd") == 0 && strcmp(key, "manifest") == 0) {
+                    snprintf(ini_hd_manifest, sizeof(ini_hd_manifest), "%s", ev);
+                } else {
+                    if (strcmp(enh_section, "hd") == 0 && strcmp(key, "mode") == 0)
+                        ini_hd_mode_seen = 1;
+                    ec_ini_enhance_key(enh_section, key, ev);
+                }
+            }
             continue;
         }
 
@@ -301,6 +315,20 @@ static void ec_load_settings(const char *settings_path)
                 ec_shader_chain_set_settings(cv, NULL);
             else if (strcmp(key, "shader_params") == 0)
                 ec_shader_chain_set_settings(NULL, cv);
+            else if (strcmp(key, "framegen") == 0) {
+                if (!(s_enh_cli_bits & EC_CLI_FRAMEGEN) && !ec_env_set("EC_FRAMEGEN")) {
+                    if (!ec_framegen_set_mode_str_checked(cv))
+                        fprintf(stderr, "[EC] settings.ini [ec.video] framegen invalido: '%s' (flow|vdp)\n", cv);
+                }
+            } else if (strcmp(key, "hud_names") == 0) {
+                if (!(s_enh_cli_bits & EC_CLI_HUD_NAMES) && !ec_env_set("EC_HUD_NAMES")) {
+                    int b = 0;
+                    if (ec_ini_parse_bool(cv, &b))
+                        ec_hud_names_set_enabled(b);
+                    else
+                        fprintf(stderr, "[EC] settings.ini [ec.video] hud_names invalido: '%s' (0|1)\n", cv);
+                }
+            }
             continue;
         }
 
@@ -333,6 +361,15 @@ static void ec_load_settings(const char *settings_path)
         }
     }
     fclose(fp);
+
+    /* Align omitted [ec.hd] mode in settings.ini with launcher default ("off")
+     * while preserving CLI --hd-manifest defaulting to all. */
+    if (ini_hd_manifest[0]) {
+        if (!ini_hd_mode_seen && !(s_enh_cli_bits & EC_CLI_HD_MODE) && !ec_env_set("EC_HD_MODE"))
+            (void)ec_hd_set_mode_str("off");
+        if (ec_hd_get_mode() != EC_HD_MODE_OFF)
+            ec_ini_enhance_key("hd", "manifest", ini_hd_manifest);
+    }
 }
 
 /* hybrid: mascara de audicao do chip (canais cujo instrumento esta no SF2 ficam mudos). */
@@ -346,6 +383,7 @@ static void ec_on_state_loaded(void)
     /* Clear host-side BGM/DSP playback buffers after savestate/rewind load. */
     ec_audio_on_state_loaded();
     ec_video_reset_ws_state();
+    ec_pause_reset();
     s_audio_last_pause_flag = 0;
 }
 
@@ -354,6 +392,7 @@ static void ec_on_post_reset(void)
     ec_boss_reset();
     ec_audio_reset();
     ec_video_reset_ws_state();
+    ec_pause_reset();
     s_audio_last_pause_flag = 0;
     if (s_boot_init_done)
         return;
@@ -380,6 +419,22 @@ static void ec_on_post_reset(void)
 
     /* Host-side audio remaster / studio DSP initialization (default: off). */
     ec_audio_init();
+
+    if (!(s_enh_cli_bits & EC_CLI_FRAMEGEN)) {
+        const char *env_fg = getenv("EC_FRAMEGEN");
+        if (env_fg && *env_fg && !ec_framegen_set_mode_str_checked(env_fg))
+            fprintf(stderr, "[EC] EC_FRAMEGEN invalido: '%s' (flow|vdp)\n", env_fg);
+    }
+    if (!(s_enh_cli_bits & EC_CLI_HUD_NAMES)) {
+        const char *env_hn = getenv("EC_HUD_NAMES");
+        if (env_hn && *env_hn) {
+            int b = 0;
+            if (ec_ini_parse_bool(env_hn, &b))
+                ec_hud_names_set_enabled(b);
+            else
+                fprintf(stderr, "[EC] EC_HUD_NAMES invalido: '%s' (0|1)\n", env_hn);
+        }
+    }
 
     if (!s_audio_mode_cli) {
         const char *env_mode = getenv("EC_AUDIO_REMASTER");
@@ -543,6 +598,7 @@ static int ec_instruction_hook(uint32_t pc)
     default:
         break;
     }
+    ec_pause_instruction_hook(pc);
     return ec_boss_instruction_hook(pc);
 }
 
@@ -615,6 +671,24 @@ static int ec_handle_arg(const char *key, const char *val)
     if (strcmp(key, "--shader-param") == 0 && val && *val) {
         ec_shader_chain_add_param_cli(val);
         return 2;
+    }
+    if (strcmp(key, "--framegen") == 0 && val && *val) {
+        if (ec_framegen_set_mode_str_checked(val)) {
+            s_enh_cli_bits |= EC_CLI_FRAMEGEN;
+            return 2;
+        }
+        fprintf(stderr, "[EC] --framegen invalido: '%s' (flow|vdp)\n", val);
+        return 2;
+    }
+    if (strcmp(key, "--hud-names") == 0) {
+        ec_hud_names_set_enabled(1);
+        s_enh_cli_bits |= EC_CLI_HUD_NAMES;
+        return 1;
+    }
+    if (strcmp(key, "--no-hud-names") == 0) {
+        ec_hud_names_set_enabled(0);
+        s_enh_cli_bits |= EC_CLI_HUD_NAMES;
+        return 1;
     }
     if (strcmp(key, "--audio-remaster") == 0 && val && *val) {
         if (ec_audio_set_mode_str(val)) {
@@ -839,7 +913,7 @@ const GameSpec g_game_spec = {
     .on_post_reset         = ec_on_post_reset,
     .on_state_loaded       = ec_on_state_loaded,
     .handle_arg            = ec_handle_arg,
-    .arg_usage             = "--hd-manifest <path> | --hd-mode <off|planes|all> | --neural-bplus | --bplus-model <bin> | --bplus-backend <auto|cuda|gl> | --bplus-budget-ms <ms> | --bplus-intensity <f> | --bplus-dedither <off|cbod|both> | --shader-preset <off|nome|caminho.glslp> | --shader-param <NOME=valor> | --unlock-boss | --audio-remaster <off|dsp|hybrid|ost> | --audio-sf2 <path> | --audio-profiles-dir <dir> | --audio-bgm-vol <f> | --audio-sfx-vol <f> | --audio-chip-blend <f> | --audio-dsp-reverb <f>",
+    .arg_usage             = "--hd-manifest <path> | --hd-mode <off|planes|all> | --neural-bplus | --bplus-model <bin> | --bplus-backend <auto|gpu|cuda> | --bplus-budget-ms <ms> | --bplus-intensity <f> | --bplus-dedither <off|cbod|both> | --shader-preset <off|nome|caminho.slangp> | --shader-param <NOME=valor> | --framegen <flow|vdp> | --hud-names | --no-hud-names | --unlock-boss | --audio-remaster <off|dsp|hybrid|ost> | --audio-sf2 <path> | --audio-profiles-dir <dir> | --audio-bgm-vol <f> | --audio-sfx-vol <f> | --audio-chip-blend <f> | --audio-dsp-reverb <f>",
     .instruction_hook      = ec_instruction_hook,
     .rb_state_save         = ec_boss_rb_state_save,
     .rb_state_load         = ec_boss_rb_state_load,

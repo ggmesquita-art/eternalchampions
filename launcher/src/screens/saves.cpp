@@ -127,7 +127,7 @@ private:
                 SDL_Texture* t = SDL_CreateTexture(app.render.sdl, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STATIC, TW, TH);
                 if (t) {
                     SDL_UpdateTexture(t, nullptr, px.data(), TW * 4);
-                    SDL_SetTextureScaleMode(t, SDL_ScaleModeLinear);
+                    SDL_SetTextureScaleMode(t, SDL_SCALEMODE_LINEAR);
                     s.tex = t;
                 }
             }

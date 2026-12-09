@@ -132,7 +132,7 @@ void Theme::load_art(Render& r, const std::string& dir) {
     header_art_ = tex4("header_main_menu", &header_w_, &header_h_);
     yy_art_[0] = tex4("yinyang_00", nullptr, nullptr);
     yy_art_[1] = tex4("yinyang_01", nullptr, nullptr);
-    for (SDL_Texture* t : yy_art_) if (t) SDL_SetTextureScaleMode(t, SDL_ScaleModeNearest);
+    for (SDL_Texture* t : yy_art_) if (t) SDL_SetTextureScaleMode(t, SDL_SCALEMODE_NEAREST);
     {
         std::vector<uint8_t> px; int w = 0, h = 0;
         if (png4("title_splash", px, w, h)) {

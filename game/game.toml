@@ -338,3 +338,29 @@ kind = "game_hook"
 [[widescreen_site]]
 addr = 0x00E7B0
 kind = "game_hook"
+
+# Hooks do mini-menu PAUSE -> EXIT TO MENU (ec_pause.c, F3):
+#   $002718 = Main_PauseLoop entrada (ativa menu RESUME / EXIT TO MENU)
+#   $002750 = dentro de Main_PauseLoop apos Frame_RunN(0) e antes do teste de START
+#   $00276E = loc_276E (retoma o jogo)
+#   $002596 = Main_OuterMode antes de btst #7,$FD61 (sai da arena ao pedir EXIT TO MENU)
+#   $002306 = Main_BootRetry apos Sub_246E (redireciona $9CB6=1 Menu Principal)
+[[widescreen_site]]
+addr = 0x002718
+kind = "game_hook"
+
+[[widescreen_site]]
+addr = 0x002750
+kind = "game_hook"
+
+[[widescreen_site]]
+addr = 0x00276E
+kind = "game_hook"
+
+[[widescreen_site]]
+addr = 0x002596
+kind = "game_hook"
+
+[[widescreen_site]]
+addr = 0x002306
+kind = "game_hook"

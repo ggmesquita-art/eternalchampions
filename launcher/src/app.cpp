@@ -52,11 +52,10 @@ bool App::init(bool hidden, int win_w, int win_h) {
 
     // todo filho (jogo, extrator, previa, dumps, captura) morre junto com o launcher (Windows: Job Object; Linux: PDEATHSIG; macOS: rastreio)
     ecr::enable_kill_children_on_exit();
-    SDL_SetHint(SDL_HINT_WINDOWS_DPI_AWARENESS, "permonitorv2");
-    if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMECONTROLLER | SDL_INIT_EVENTS) != 0) return false;
+    if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD | SDL_INIT_EVENTS)) return false;
     if (!render.init(win_w, win_h, hidden, "Eternal Champions")) return false;
     if (!theme.init(render, path_to_utf8(assets_dir))) return false;
-    input.init();
+    input.init(render.window);
     cfg.load(settings_ini);
     load_rom_state();
     maybe_extract_art();

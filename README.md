@@ -1,10 +1,10 @@
 # Eternal Champions Recomp
 <img width="1237" height="863" alt="ec_20261125_021152" src="https://github.com/user-attachments/assets/4a2d387a-17c5-4c6b-ac82-4e41f0e811ff" />
 
-Recompilação estática de **Eternal Champions** (Sega Genesis / Mega Drive, 1993) para PC nativo. O código 68000 do cartucho é traduzido para C no build pelo [segagenesisrecomp](https://github.com/mstan/segagenesisrecomp) e roda sobre um runner SDL2. Não há emulação de CPU no caminho normal. Por cima do jogo original o projeto acrescenta:
+Recompilação estática de **Eternal Champions** (Sega Genesis / Mega Drive, 1993) para PC nativo. O código 68000 do cartucho é traduzido para C no build pelo [segagenesisrecomp](https://github.com/mstan/segagenesisrecomp) e roda sobre um runner SDL3 (`SDL_gpu` + DX12/Vulkan/Metal). Não há emulação de CPU no caminho normal. Por cima do jogo original o projeto acrescenta:
 
 - **widescreen** em tempo real (16:9, 21:9 e adaptativo), com margens reconstruídas a partir da VRAM e da ROM;
-- **upscale neural B+** (ONNX Runtime / OpenGL), **shaders RetroArch** (`.glslp`) e substituição de sprites e planos em HD;
+- **upscale neural B+** (`SDL_gpu` Compute DXIL/SPIR-V/Metal ou ONNX Runtime/CUDA), **shaders RetroArch** (`.slangp`) e substituição de sprites e planos em HD;
 - **remaster de áudio**, com síntese SoundFont em tempo real, mixagem com o chip FM/PSG original e efeitos (DSP);
 - **launcher gráfico** (`EternalChampions`), com escolha de ROM, opções, controles, saves e o Estúdio de Remaster.
 <img width="2048" height="864" alt="ec_20261125_062627" src="https://github.com/user-attachments/assets/c1124d48-6f70-4772-8b59-cbe1fdc7a1e9" />
@@ -29,13 +29,13 @@ Recompilação estática de **Eternal Champions** (Sega Genesis / Mega Drive, 19
   - menus e telas de história usam pillarbox.
 - **Upscale neural B+ 4×:**
   - redes próprias, treinadas para a arte do jogo: v3 fast, v3 HQ e v3 HQ JaNai, além das v2;
-  - roda em OpenGL ou em CUDA (via ONNX Runtime);
+  - roda em `SDL_gpu` Compute (Direct3D 12, Vulkan ou Metal) ou em CUDA (via ONNX Runtime);
   - tem orçamento por quadro com queda suave para bilinear, intensidade ajustável e remoção do pontilhado (de-dither) do Mega Drive.
-- **Modo C (HD):** troca sprites e cenários por arte 4× pré-renderizada (AnimeSharp), reconhecendo cada elemento na tela. Cobre 437 sprites e planos aprovados. Pode valer só para os planos ou para tudo.
-- **Shaders RetroArch** (`.glslp`): presets `remaster-crisp`, `remaster-hq`, `remaster-smooth`, `lite-scalefx` e `lite-superxbr`, com parâmetros ajustáveis. Combinam com o B+.
-- **Exibição:** entrelaçado `tv`/`raw`, cadência `fiber`/`accurate`, FPS alvo, tela cheia (F11 / Alt+Enter) e screenshot em PNG (F12).
+- **Modo C (HD):** troca sprites e cenários por arte 4× pré-renderizada (AnimeSharp) via `SDL_gpu`, reconhecendo cada elemento na tela. Cobre 437 sprites e planos aprovados. Pode valer só para os planos ou para tudo.
+- **Shaders RetroArch** (`.slangp`): presets `remaster-crisp`, `remaster-hq`, `remaster-smooth`, `lite-scalefx` e `lite-superxbr`, com parâmetros ajustáveis. Combinam com o B+.
+- **Exibição:** `--video-backend auto|d3d12|vulkan|metal|opengl|software`, entrelaçado `tv`/`raw`, cadência `fiber`/`accurate`, FPS alvo, tela cheia (F11 / Alt+Enter) e screenshot em PNG (F12).
 
-> **macOS:** o render OpenGL ainda **não funciona** no Mac. Por isso também ficam indisponíveis o upscale B+, o Modo C e os shaders, que dependem dele. Todo o resto funciona, inclusive o widescreen, o remaster de áudio e o launcher. O backend **Metal** nativo está em [Recursos futuros](#recursos-futuros).
+> **macOS:** toda a pipeline gráfica (B+, Modo C e presets `.slangp`) foi portada para `SDL_gpu` com shaders MSL embarcados em build time; a validação prática em runtime no macOS Apple Silicon (Metal) aguarda execução em hardware macOS.
 
 ### Áudio
 
@@ -83,7 +83,7 @@ Recompilação estática de **Eternal Champions** (Sega Genesis / Mega Drive, 19
 
 ## Recursos futuros
 
-- **Backend Metal nativo no macOS:** leva ao Mac o remaster gráfico (upscale B+, Modo C e shaders), que hoje depende do render OpenGL e não funciona lá.
+- **Backend unificado SDL3 + `SDL_gpu`:** B+, Modo C e shaders `.slangp` já compilam para Direct3D 12 (DXIL), Vulkan (SPIR-V) e Metal (MSL). Falta validar em hardware macOS Apple Silicon.
 - **Lossless Upscale:** compatibilidade com o [Lossless Scaling](https://store.steampowered.com/app/993090/Lossless_Scaling/) (LSFG), para geração de quadros e upscale a 120/144 Hz sem mudar a lógica do jogo, que continua a ~60 ticks/s. Está previsto um perfil "Compatível com Lossless Scaling" no launcher (janela sem borda, sem interpolação nativa somada e sem o overlay do runner) e um guia de configuração com a latência medida.
 
 Outros itens planejados, como Direct3D 11/12 e Vulkan, geração de quadros via OptiScaler, FSR 3 e DLSS, e interpolação nativa, estão em [docs/FRAMEGEN_ROADMAP.md](docs/FRAMEGEN_ROADMAP.md).
@@ -99,7 +99,7 @@ Baixe o pacote do seu sistema na página de [Releases](https://github.com/ggmesq
 | Windows 10/11 x64 | `EternalChampionsRecomp-<versão>-windows-x64-setup.exe` | Rode o instalador. Ele não pede administrador e instala em `%LOCALAPPDATA%\Programs\EternalChampionsRecomp`. Uma das telas permite escolher a ROM. |
 | Ubuntu 24.04+ / Debian 13+ | `eternalchampions-recomp_<versão>_amd64.deb` | `sudo apt install ./eternalchampions-recomp_<versão>_amd64.deb`, ou abra o arquivo na loja de aplicativos. |
 | Outras distros x86_64 (glibc ≥ 2.39) | `EternalChampionsRecomp-<versão>-linux-x86_64.tar.gz` | Extraia e rode `./install.sh` (opcional: `--rom caminho/da/rom.gen`). Instala só para o usuário, sem root. Precisa de SDL2 e libpng instalados pelo gerenciador de pacotes. |
-| macOS Apple Silicon (arm64) | `EternalChampionsRecomp-<versão>-macos-arm64.zip` | Descompacte e arraste o **Eternal Champions Recomp.app** para Aplicativos. O app não é assinado pela Apple: na primeira vez, clique com o botão direito e escolha **Abrir**. Sem o remaster gráfico por enquanto (veja [Plataformas](#plataformas)). Num Mac Intel, compile a partir do código-fonte. |
+| macOS Apple Silicon (arm64) | `EternalChampionsRecomp-<versão>-macos-arm64.zip` | Descompacte e arraste o **Eternal Champions Recomp.app** para Aplicativos. O app não é assinado pela Apple: na primeira vez, clique com o botão direito e escolha **Abrir**. Shaders Metal (MSL) vêm embarcados via `SDL_gpu` (execução Metal pendente de teste em hardware Apple Silicon). Num Mac Intel, compile a partir do código-fonte. |
 
 Depois abra **Eternal Champions Recomp** no menu Iniciar ou no menu de aplicativos. A ROM não acompanha o pacote. Se ela não foi escolhida na instalação, selecione-a na tela **ROM** do launcher.
 
@@ -155,11 +155,11 @@ md5 roms/eternal_champions_us.gen         # macOS
 |---|---|---|---|
 | Windows 10/11 x64 (MSVC 2022) | ✅ | ✅ | Plataforma principal de desenvolvimento. Harness de regressão (`harness/ec_harness.py`). |
 | Linux x86_64 (GCC 13, Ubuntu 24.04) | ✅ | ✅ | Build completo e execução headless de 1200 frames com hashes de framebuffer **idênticos** aos do Windows. |
-| macOS (Apple Silicon / Intel, Clang) | ⚠️ sem remaster gráfico | ✅ | Tudo funciona, exceto o render OpenGL e, por consequência, o B+, o Modo C e os shaders `.glslp`, que dependem dele. Um build com backend **Metal** nativo está a caminho. |
+| macOS (Apple Silicon / Intel, Clang) | ⚠️ Metal não testado em HW | ✅ | Shaders MSL para B+, Modo C e `.slangp` vêm embarcados para `SDL_gpu` (Metal), aguardando validação em hardware macOS; widescreen, áudio e launcher funcionam. |
 
 Limitações fora do Windows:
 
-- **macOS:** o render OpenGL **ainda não funciona**. Por consequência, ficam indisponíveis o upscale B+, o Modo C (HD) e os shaders `.glslp`, que dependem dele. O restante funciona, incluindo widescreen, remaster de áudio e launcher. Um build com backend **Metal** nativo está a caminho ([Recursos futuros](#recursos-futuros)).
+- **macOS:** o pipeline gráfico unificado (`SDL_gpu` / Metal com MSL embarcado) ainda não foi validado em execução prática num Mac real nesta fase; widescreen, remaster de áudio e launcher estão operacionais.
 - **Linux:** os diálogos de arquivo do launcher usam `zenity` ou, na falta dele, `kdialog`. Sem nenhum dos dois, o launcher avisa e os diálogos ficam indisponíveis. A ROM colocada em `roms/` continua aparecendo na lista da tela ROM.
 - **Linux e macOS:** a interface do launcher usa fontes TTF do sistema (DejaVu, Liberation, Noto, Ubuntu, FreeSans, Georgia, Arial…). Para escolher outra, use `EC_LAUNCHER_FONT=/caminho/fonte.ttf`. Sem nenhuma dessas fontes o launcher não abre. Configurações, arte extraída e caches ficam em `~/.config/EternalChampionsRecomp` (Linux, respeita `XDG_CONFIG_HOME`) ou em `~/Library/Application Support/EternalChampionsRecomp` (macOS), em vez de `%APPDATA%`.
 - **macOS:** se o launcher morrer por crash ou `SIGKILL`, o jogo e a extração iniciados por ele não são encerrados junto. No Windows (Job Object) e no Linux (`PR_SET_PDEATHSIG`) eles são.

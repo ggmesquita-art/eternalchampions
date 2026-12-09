@@ -68,10 +68,35 @@ Nas telas de opções cada linha mostra a ajuda na parte de baixo, "•" marca v
 | Filtro linear | `[video] linear_filter` |
 | Escala inteira | `[video] integer_scale` |
 | Escala interna (1x–64x) ↻ | `[video] internal_scale` |
-| Taxa de apresentação (off / 120 / 144 / do monitor) | `[video] presentation_rate` (0 / 120 / 144 / -1) |
+| Backend de vídeo (SDL3) ↻ | `[video] backend` (`auto` / `d3d12` / `vulkan` / `metal` / `opengl` / `software`) |
+| Suavização de movimento (off / 120 / 144 / do monitor) | `[video] presentation_rate` (0 / 120 / 144 / -1) |
 | Widescreen e proporção (fit, 16:9, 21:9, 32:9) | `[mods.widescreen] enabled`, `aspect` |
 | Widescreen por argumento (vence o ini; `stage` e `W:H` livre só editando o ini) | `[launcher.args] widescreen` → `--widescreen` |
+| Nomes dos lutadores no HUD (P1/P2 abaixo das barras de energia) | `[ec.video] hud_names` (`0` / `1`) |
 | Exibição entrelaçada (padrão do jogo / TV / Raw) | `[launcher.args] interlace` → `--interlace-display tv|raw` (o runner só aceita `tv` e `raw`; `auto`, `bob` e `weave` não existem). Valor inválido no ini aparece como "Padrão". |
+| Aplicar ajustes p/ Lossless Scaling (LSFG) | Define `[video] fullscreen = 1` (Sem borda) e `presentation_rate = 0` (suavização nativa desligada) |
+| Aplicar ajustes p/ NVIDIA Smooth Motion | Define `[video] backend = d3d12` (`SDL_gpu` Direct3D 12) e `presentation_rate = 0` |
+
+#### Suavização de movimento nativa (120/144 Hz, Trilha I)
+
+- **Como funciona:** captura os estados da VDP por tick (h-scroll por linha, v-scroll e SAT/metasprites em buffer duplo) e gera sub-quadros fracionários entre dois ticks reais, mantendo a simulação 68000/Z80, os inputs, o áudio e o netplay idênticos a 59,94 ticks/s.
+- **Compatibilidade:** funciona tanto em apresentação nativa/widescreen quanto combinada com `B+` e presets `.slangp` sobre `SDL_gpu` (em sub-quadros fracionários o Modo C é omitido para evitar tiles estáticos sobre atores interpolados). Desliga automaticamente em netplay, `--turbo` e `--runtime-uncapped`.
+- **Latência e recomendações:** adiciona **+1 tick (~16,7 ms)** de latência visual para interpolar entre `tick[t-1]` e `tick[t]`. Para jogo competitivo local ou uso de LSFG/Smooth Motion, deixe em `Desligada (60 Hz)`.
+
+#### Lossless Scaling (LSFG)
+
+O botão **Aplicar ajustes p/ Lossless Scaling (LSFG)** na aba **Vídeo** prepara o jogo para uso com o [Lossless Scaling](https://store.steampowered.com/app/993090/Lossless_Scaling/) sem alterar seus ajustes de B+, Modo C ou shaders:
+
+- **O que aplica:** `[video] fullscreen = 1` (**Sem borda**, necessário para captura WGC confiável) e `[video] presentation_rate = 0` (evita somar interpolação nativa ao LSFG).
+- **Configuração recomendada no app Lossless Scaling:** LSFG 3.x em modo **Fixed 2×** (120 fps em monitor 120/144 Hz), **Escala Off** quando B+ ou shader já fazem o upscale, API de captura **WGC** e **G-Sync / VRR** habilitado (desligando overlays extras do runner/sistema). Atalho padrão do Lossless Scaling: `Ctrl+Alt+S`.
+- **Limites conhecidos:** sprites que piscam a 30 Hz (como o P2 holográfico do Holo-Trainer), cortes bruscos de cena e elementos fixos do HUD podem exibir borrão/artefatos leves nos quadros sintéticos, e a geração de quadros adiciona latência (considere desligar em partidas competitivas).
+- **Medição de latência:** a medição física *click-to-photon* (PresentMon / câmera de 240 fps) fica pendente de execução interativa com o aplicativo Lossless Scaling instalado no sistema.
+
+#### NVIDIA Smooth Motion (`X2`)
+
+- **Requisitos:** GPU NVIDIA RTX série 50 e driver com Smooth Motion sobre **Direct3D 12** ou **Vulkan** (`SDL_gpu`). O botão **Aplicar ajustes p/ NVIDIA Smooth Motion** configura `[video] backend = d3d12` e `[video] presentation_rate = 0`.
+- **Como ativar:** abra o **NVIDIA App** → **Gráficos** → **Configurações do Programa**, adicione `build\EternalChampionsRecomp.exe` e ative **Smooth Motion**.
+- **Limites e medição:** assim como outros filtros externos de geração de quadros, sprites que piscam a 30 Hz podem apresentar rastros leves. A confirmação física do engate pelo driver e medição de latência no PresentMon ficam pendentes de execução interativa em sessão com monitor/overlay NVIDIA.
 
 ### 3.2 Aprimoramento
 
@@ -86,10 +111,10 @@ Cinco abas.
 | Remaster Máximo | B+ v3 HQ (4,0 ms em 4:3 / 6,3 ms em widescreen) + de-dither `both` + Modo C `planes` (AnimeSharp) + shader `remaster-hq` + áudio `hybrid` | ≈ 4–7 ms |
 | Sem neural (GPU fraca) | sem B+, shader `lite-scalefx` (≈ 0,1–0,2 ms), áudio `dsp` | ≈ 0,2 ms |
 
-- **B+ neural:** `[ec.bplus] enabled`, `model` (lista só os pesos presentes em `assets\models`: v3 fast, v3 HQ, v3 HQ JaNai, v2 Flux, v1 ESPCN), `backend` (auto / cuda / gl), `dedither` (off / cbod / both), `intensity` (0–4), `budget_ms` (0–33; 0 = sem limite). Avisos na própria tela: modelos v2/v3 pedem `both`; o backend CUDA não suporta de-dither nem intensidade diferente de 1,0.
+- **B+ neural:** `[ec.bplus] enabled`, `model` (lista só os pesos presentes em `assets\models`: v3 fast, v3 HQ, v3 HQ JaNai, v2 Flux, v1 ESPCN), `backend` (auto / gpu / cuda), `dedither` (off / cbod / both), `intensity` (0–4), `budget_ms` (0–33; 0 = sem limite). Avisos na própria tela: modelos v2/v3 pedem `both`; o backend CUDA não suporta de-dither nem intensidade diferente de 1,0.
 - **Modo C:** `[ec.hd] manifest` (Nenhum / AnimeSharp se existir `pipeline\manifest.json` / Flux se existir `pipeline\manifest_flux.json`) e `mode` (off / planes / all).
-- **Shader:** `[ec.video] shader_preset` (off + os `.glslp` de `assets\shaders\presets`, ou "Escolher .glslp…" para um preset do RetroArch) e um slider por `#pragma parameter` do preset, gravados em `[ec.video] shader_params` (`NOME=valor,...`). Trocar de preset limpa os parâmetros.
-- **Pré-visualizar:** "Gerar pré-visualização" roda o jogo por alguns segundos (≈ 10–25 s; **timeout de 90 s**, e a linha **Cancelar pré-visualização** encerra o jogo antes disso) até a **tela de abertura**, com as opções atuais, e mostra lado a lado o quadro nativo 320×224 e o resultado (rótulo: shader, B+ ou shader + B+). O resultado fica em cache (só vale com `_orig.png`, `_enh.png` e `_kind.txt` completos; as capturas são gravadas em `.tmp` e renomeadas) enquanto as opções, a ROM, o exe do jogo, os pesos do modelo, o `.glslp` e seus shaders não mudarem; se mudarem, o painel avisa "desatualizada". Precisa de ROM válida e de uma janela OpenGL (o jogo abre uma janela rápida). A captura usa `EC_SHADER_CAPTURE` e `EC_BPLUS_CAPTURE` (ver [`CONFIGURATION_AND_CLI.md`](CONFIGURATION_AND_CLI.md) §2.3).
+- **Shader:** `[ec.video] shader_preset` (off + os `.slangp` de `assets\shaders\presets`, ou "Escolher shader (.slangp)…" para um preset `.slangp` do RetroArch) e um slider por `#pragma parameter` do preset, gravados em `[ec.video] shader_params` (`NOME=valor,...`). Trocar de preset limpa os parâmetros.
+- **Pré-visualizar:** "Gerar pré-visualização" roda o jogo por alguns segundos (≈ 10–25 s; **timeout de 90 s**, e a linha **Cancelar pré-visualização** encerra o jogo antes disso) até a **tela de abertura**, com as opções atuais, e mostra lado a lado o quadro nativo 320×224 e o resultado (rótulo: shader, B+ ou shader + B+). O resultado fica em cache (só vale com `_orig.png`, `_enh.png` e `_kind.txt` completos; as capturas são gravadas em `.tmp` e renomeadas) enquanto as opções, a ROM, o exe do jogo, os pesos do modelo, o `.slangp` e seus shaders não mudarem; se mudarem, o painel avisa "desatualizada". Precisa de ROM válida e de backend gráfico ativo (`SDL_gpu`). A captura usa `EC_SHADER_CAPTURE`, `EC_HD_CAPTURE` e `EC_BPLUS_CAPTURE` (ver [`CONFIGURATION_AND_CLI.md`](CONFIGURATION_AND_CLI.md) §2.3).
 
 ### 3.3 Áudio
 

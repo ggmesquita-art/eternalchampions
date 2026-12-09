@@ -45,7 +45,7 @@ fi
 GEN_ARGS=()
 command -v ninja >/dev/null 2>&1 && GEN_ARGS=(-G Ninja)
 
-# Homebrew (macOS): SDL2/libpng ficam fora dos caminhos padrao do CMake em Apple Silicon.
+# Homebrew (macOS): SDL3/libpng ficam fora dos caminhos padrao do CMake em Apple Silicon.
 PREFIX_ARGS=()
 if [[ "$(uname -s)" == "Darwin" ]] && command -v brew >/dev/null 2>&1; then
     PREFIX_ARGS=(-DCMAKE_PREFIX_PATH="$(brew --prefix)")

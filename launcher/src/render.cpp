@@ -10,18 +10,18 @@ Color lerp(Color a, Color b, float t) {
 }
 
 bool Render::init(int ww, int wh, bool hidden, const char* title) {
-    SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "1");
-    Uint32 flags = SDL_WINDOW_RESIZABLE | (hidden ? SDL_WINDOW_HIDDEN : SDL_WINDOW_SHOWN);
-    window = SDL_CreateWindow(title, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, ww, wh, flags);
+    Uint32 flags = SDL_WINDOW_RESIZABLE | (hidden ? SDL_WINDOW_HIDDEN : 0);
+    window = SDL_CreateWindow(title, ww, wh, flags);
     if (!window) return false;
-    Uint32 rf = SDL_RENDERER_ACCELERATED | SDL_RENDERER_TARGETTEXTURE | (hidden ? 0 : SDL_RENDERER_PRESENTVSYNC);
-    sdl = SDL_CreateRenderer(window, -1, rf);
-    if (!sdl) sdl = SDL_CreateRenderer(window, -1, SDL_RENDERER_SOFTWARE | SDL_RENDERER_TARGETTEXTURE);
+    if (!hidden) SDL_SetWindowPosition(window, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED);
+    sdl = SDL_CreateRenderer(window, nullptr);
+    if (!sdl) sdl = SDL_CreateRenderer(window, SDL_SOFTWARE_RENDERER);
     if (!sdl) return false;
+    if (!hidden) (void)SDL_SetRenderVSync(sdl, 1);
     canvas = SDL_CreateTexture(sdl, SDL_PIXELFORMAT_ABGR8888, SDL_TEXTUREACCESS_TARGET, CANVAS_W, CANVAS_H);
     if (!canvas) return false;
     SDL_SetTextureBlendMode(canvas, SDL_BLENDMODE_NONE);
-    SDL_SetTextureScaleMode(canvas, SDL_ScaleModeLinear);
+    SDL_SetTextureScaleMode(canvas, SDL_SCALEMODE_LINEAR);
     SDL_SetRenderDrawBlendMode(sdl, SDL_BLENDMODE_BLEND);
     return true;
 }
@@ -42,7 +42,7 @@ void Render::begin() {
 
 SDL_FRect Render::dest_rect() const {
     int ww = 0, wh = 0;
-    SDL_GetRendererOutputSize(sdl, &ww, &wh);
+    SDL_GetRenderOutputSize(sdl, &ww, &wh);
     float s = std::min((float)ww / CANVAS_W, (float)wh / CANVAS_H);
     if (integer_scale && s >= 1.f) s = std::floor(s);
     float w = CANVAS_W * s, h = CANVAS_H * s;
@@ -55,14 +55,14 @@ void Render::end(bool present) {
     SDL_SetRenderDrawColor(sdl, 0, 0, 0, 255);
     SDL_RenderClear(sdl);
     SDL_FRect d = dest_rect();
-    SDL_RenderCopyF(sdl, canvas, nullptr, &d);
+    SDL_RenderTexture(sdl, canvas, nullptr, &d);
     SDL_RenderPresent(sdl);
 }
 
 bool Render::window_to_canvas(int wx, int wy, float& cx, float& cy) const {
     int ww = 0, wh = 0, ow = 0, oh = 0;
     SDL_GetWindowSize(window, &ww, &wh);
-    SDL_GetRendererOutputSize(sdl, &ow, &oh);
+    SDL_GetRenderOutputSize(sdl, &ow, &oh);
     float fx = ww ? (float)ow / ww : 1.f, fy = wh ? (float)oh / wh : 1.f;
     SDL_FRect d = dest_rect();
     cx = ((wx * fx) - d.x) / d.w * CANVAS_W;
@@ -73,7 +73,7 @@ bool Render::window_to_canvas(int wx, int wy, float& cx, float& cy) const {
 void Render::fill(const Rect& r, Color c) {
     SDL_SetRenderDrawColor(sdl, c.r, c.g, c.b, c.a);
     SDL_FRect f{r.x, r.y, r.w, r.h};
-    SDL_RenderFillRectF(sdl, &f);
+    SDL_RenderFillRect(sdl, &f);
 }
 
 void Render::geometry(SDL_Texture* t, const SDL_Vertex* v, int nv, const int* idx, int ni) {
@@ -127,8 +127,14 @@ void Render::sprite(SDL_Texture* t, const SDL_Rect* src, const Rect& dst, double
     if (!t) return;
     SDL_SetTextureAlphaMod(t, alpha);
     SDL_SetTextureColorMod(t, mod.r, mod.g, mod.b);
+    SDL_FRect sr{};
+    const SDL_FRect* sr_ptr = nullptr;
+    if (src) {
+        sr = SDL_FRect{(float)src->x, (float)src->y, (float)src->w, (float)src->h};
+        sr_ptr = &sr;
+    }
     SDL_FRect d{dst.x, dst.y, dst.w, dst.h};
-    SDL_RenderCopyExF(sdl, t, src, &d, angle, nullptr, SDL_FLIP_NONE);
+    SDL_RenderTextureRotated(sdl, t, sr_ptr, &d, angle, nullptr, SDL_FLIP_NONE);
 }
 
 void Render::tile(SDL_Texture* t, int tw, int th, float ox, float oy, const Rect& area) {
@@ -139,15 +145,15 @@ void Render::tile(SDL_Texture* t, int tw, int th, float ox, float oy, const Rect
     for (float y = area.y + sy; y < area.y + area.h; y += th)
         for (float x = area.x + sx; x < area.x + area.w; x += tw) {
             SDL_FRect d{x, y, (float)tw, (float)th};
-            SDL_RenderCopyF(sdl, t, nullptr, &d);
+            SDL_RenderTexture(sdl, t, nullptr, &d);
         }
     set_clip(nullptr);
 }
 
 void Render::set_clip(const Rect* r) {
-    if (!r) { SDL_RenderSetClipRect(sdl, nullptr); return; }
+    if (!r) { SDL_SetRenderClipRect(sdl, nullptr); return; }
     SDL_Rect c{(int)r->x, (int)r->y, (int)r->w, (int)r->h};
-    SDL_RenderSetClipRect(sdl, &c);
+    SDL_SetRenderClipRect(sdl, &c);
 }
 
 SDL_Texture* Render::make_texture(const uint8_t* rgba, int w, int h, bool linear) {
@@ -155,7 +161,7 @@ SDL_Texture* Render::make_texture(const uint8_t* rgba, int w, int h, bool linear
     if (!t) return nullptr;
     SDL_UpdateTexture(t, nullptr, rgba, w * 4);
     SDL_SetTextureBlendMode(t, SDL_BLENDMODE_BLEND);
-    SDL_SetTextureScaleMode(t, linear ? SDL_ScaleModeLinear : SDL_ScaleModeNearest);
+    SDL_SetTextureScaleMode(t, linear ? SDL_SCALEMODE_LINEAR : SDL_SCALEMODE_NEAREST);
     return t;
 }
 
@@ -170,8 +176,22 @@ SDL_Texture* Render::load_png_texture(const std::string& path, int* w, int* h) {
 bool Render::read_canvas(std::vector<uint8_t>& rgba) {
     rgba.assign((size_t)CANVAS_W * CANVAS_H * 4, 0);
     SDL_SetRenderTarget(sdl, canvas);
-    int rc = SDL_RenderReadPixels(sdl, nullptr, SDL_PIXELFORMAT_ABGR8888, rgba.data(), CANVAS_W * 4);
+    SDL_Surface* surf = SDL_RenderReadPixels(sdl, nullptr);
+    bool ok = false;
+    if (surf) {
+        SDL_Surface* conv = (surf->format == SDL_PIXELFORMAT_ABGR8888)
+            ? surf : SDL_ConvertSurface(surf, SDL_PIXELFORMAT_ABGR8888);
+        if (conv && conv->w >= CANVAS_W && conv->h >= CANVAS_H) {
+            for (int y = 0; y < CANVAS_H; ++y) {
+                const uint8_t* src_row = static_cast<const uint8_t*>(conv->pixels) + (size_t)y * conv->pitch;
+                SDL_memcpy(rgba.data() + (size_t)y * CANVAS_W * 4, src_row, (size_t)CANVAS_W * 4);
+            }
+            ok = true;
+        }
+        if (conv && conv != surf) SDL_DestroySurface(conv);
+        SDL_DestroySurface(surf);
+    }
     SDL_SetRenderTarget(sdl, nullptr);
     for (size_t i = 3; i < rgba.size(); i += 4) rgba[i] = 255;
-    return rc == 0;
+    return ok;
 }

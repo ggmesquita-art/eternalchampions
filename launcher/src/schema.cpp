@@ -50,7 +50,15 @@ std::vector<Opt> build() {
         Opt o = choice("video", "internal_scale", "video", "Escala interna", "1", {{"1", "1x"}, {"2", "2x"}, {"4", "4x"}, {"8", "8x"}, {"16", "16x"}, {"32", "32x"}, {"64", "64x"}}, "Resolução de renderização interna do VDP. Valores altos pesam na GPU.");
         o.restart = true; v.push_back(o);
     }
-    v.push_back(choice("video", "presentation_rate", "video", "Taxa de apresentação", "0", {{"0", "Desligada"}, {"120", "120 Hz"}, {"144", "144 Hz"}, {"-1", "Do monitor"}}, "Apresenta quadros extras interpolados para monitores de alta taxa (a lógica do jogo continua a 60 Hz)."));
+    v.push_back(choice("video", "presentation_rate", "video", "Suavização de movimento", "0", {{"0", "Desligada (60 Hz)"}, {"120", "120 Hz"}, {"144", "144 Hz"}, {"-1", "Do monitor"}}, "Interpolação nativa para 120/144 Hz (+1 tick ≈ 16,7 ms de latência visual; desliga em netplay, turbo e --runtime-uncapped). Recomendado desligar em competitivo ou com LSFG/Smooth Motion."));
+    {
+        Opt o = choice("ec.video", "framegen", "video", "Método de suavização", "flow", {{"flow", "Optical Flow GPU (estilo LSFG)"}, {"vdp", "VDP nativo (rígido)"}}, "flow: calcula vetores de movimento na GPU (inclui poses de animação com B+/Modo C/shaders). vdp: interpolação VDP rígida.");
+        o.dep_id = "video.presentation_rate"; o.dep_val = "!0"; v.push_back(o);
+    }
+    {
+        Opt o = choice("video", "backend", "video", "Backend de vídeo (SDL3)", "auto", {{"auto", "Automático"}, {"d3d12", "Direct3D 12"}, {"vulkan", "Vulkan"}, {"metal", "Metal"}, {"opengl", "OpenGL (legado)"}, {"software", "Software"}}, "API gráfica do SDL_gpu (auto escolhe Direct3D 12/Vulkan/Metal conforme o sistema). OpenGL/Software atuam como fallback de apresentação sem B+/Modo C/shaders SDL_gpu.");
+        o.restart = true; v.push_back(o);
+    }
     v.push_back(boolean("mods.widescreen", "enabled", "video", "Widescreen", false, "Renderizador de cena ampliado: objetos expandidos e HUD ancorado à tela."));
     {
         Opt o = choice("mods.widescreen", "aspect", "video", "Proporção widescreen", "fit", {{"fit", "Ajustar à janela"}, {"16:9", "16:9"}, {"21:9", "21:9"}, {"32:9", "32:9"}}, "Proporção usada pelo widescreen.");
@@ -60,15 +68,16 @@ std::vector<Opt> build() {
     v.back().choices = {{"", "Padrão do jogo (TV)"}, {"tv", "TV (original)"}, {"raw", "Raw (expandido)"}};
     v.push_back(cli("widescreen", "--widescreen", "video", "Widescreen por argumento", OType::Enum, "", "Força o widescreen pela linha de comando (vence o ini). \"stage\" ajusta à fase; W:H livre só editando [launcher.args]."));
     v.back().choices = {{"", "Usar o ini"}, {"off", "off"}, {"fit", "fit"}, {"stage", "stage"}, {"16:9", "16:9"}, {"21:9", "21:9"}, {"32:9", "32:9"}};
+    v.push_back(boolean("ec.video", "hud_names", "video", "Nomes dos lutadores no HUD", false, "Exibe os nomes de P1 e P2 abaixo das barras de energia durante as lutas (camada visual sem alterar o jogo)."));
 
     // ================= APRIMORAMENTO (§4.2/4.3) =================
-    v.push_back(boolean("ec.bplus", "enabled", "enh", "B+ neural", false, "Upscale neural B+ (4x) das sprites e cenários. Exige GPU com OpenGL 4.3 ou CUDA."));
+    v.push_back(boolean("ec.bplus", "enabled", "enh", "B+ neural", false, "Upscale neural B+ (4x) das sprites e cenários via SDL_gpu (DX12/Vulkan/Metal) ou CUDA."));
     {
         Opt o = mk("ec.bplus", "model", "enh", "Modelo B+", OType::Enum, "v1", "Modelo da rede. v3 fast: leve; v3 HQ: máxima qualidade; v2 e v1: anteriores. Só aparecem os pesos presentes em assets/models.");
         o.dyn = Dyn::Models; o.dep_id = "ec.bplus.enabled"; o.dep_val = "1"; v.push_back(o);
     }
     {
-        Opt o = choice("ec.bplus", "backend", "enh", "Backend B+", "auto", {{"auto", "Automático"}, {"cuda", "CUDA (ONNX Runtime)"}, {"gl", "OpenGL compute"}}, "Onde a rede roda. CUDA não suporta de-dither nem intensidade diferente de 1.0.");
+        Opt o = choice("ec.bplus", "backend", "enh", "Backend B+", "auto", {{"auto", "Automático"}, {"gpu", "SDL_gpu Compute"}, {"cuda", "CUDA (ONNX Runtime)"}}, "Onde a rede roda. SDL_gpu Compute usa DXIL/SPIR-V/Metal; CUDA não suporta de-dither nem intensidade diferente de 1.0.");
         o.dep_id = "ec.bplus.enabled"; o.dep_val = "1"; v.push_back(o);
     }
     {
@@ -89,7 +98,7 @@ std::vector<Opt> build() {
     }
     v.push_back(choice("ec.hd", "mode", "enh", "Modo C", "off", {{"off", "Desligado"}, {"planes", "Só planos"}, {"all", "Tudo"}}, "Substitui planos (cenário) ou planos e sprites pela arte HD do manifesto."));
     {
-        Opt o = mk("ec.video", "shader_preset", "enh", "Shader", OType::Enum, "off", "Cadeia de shaders RetroArch (.glslp) aplicada após o B+. Use \"Escolher .glslp…\" para um preset do RetroArch.");
+        Opt o = mk("ec.video", "shader_preset", "enh", "Shader", OType::Enum, "off", "Cadeia de shaders RetroArch (.slangp) aplicada após o B+ em SDL_gpu. Use \"Escolher shader…\" para selecionar um preset.");
         o.dyn = Dyn::ShaderPresets; v.push_back(o);
     }
     {   // preenchido pelo editor de parametros; nao aparece como linha
@@ -276,8 +285,13 @@ static std::vector<Choice> dyn_choices_scan(const App& app, Dyn d) {
     } else if (d == Dyn::ShaderPresets) {
         r.push_back({"off", "Desligado"});
         std::vector<std::string> names;
-        for (auto& e : fs::directory_iterator(app.root_dir / "assets" / "shaders" / "presets", ec))
-            if (e.path().extension() == ".glslp") names.push_back(path_to_utf8(e.path().stem()));
+        for (auto& e : fs::directory_iterator(app.root_dir / "assets" / "shaders" / "presets", ec)) {
+            auto ext = e.path().extension();
+            if (ext == ".slangp") {
+                std::string s = path_to_utf8(e.path().stem());
+                if (std::find(names.begin(), names.end(), s) == names.end()) names.push_back(s);
+            }
+        }
         std::sort(names.begin(), names.end());
         for (auto& n : names) r.push_back({n, n});
     } else if (d == Dyn::HdManifest) {

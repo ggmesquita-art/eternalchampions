@@ -62,7 +62,12 @@ bool load_shader_params(const fs::path& root, const std::string& preset, std::ve
     std::error_code ec;
     fs::path p = utf8_to_path(preset);
     if (!(p.has_extension() && fs::exists(p, ec))) {
-        p = root / "assets" / "shaders" / "presets" / utf8_to_path(preset + (preset.size() > 6 && preset.substr(preset.size() - 6) == ".glslp" ? "" : ".glslp"));
+        fs::path base = root / "assets" / "shaders" / "presets";
+        if (p.has_extension()) {
+            p = base / p;
+        } else {
+            p = base / utf8_to_path(preset + ".slangp");
+        }
         if (!fs::exists(p, ec)) return false;
     }
     std::istringstream is(slurp(p));

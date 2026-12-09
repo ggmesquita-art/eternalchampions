@@ -859,8 +859,8 @@ SDL_Texture *ec_bplus_ort_process(EcBplusOrt *ctx, const uint32_t *argb,
     ctx->api->ReleaseValue(out_val);
     free(in_planar);
 
-    if (SDL_UpdateTexture(ctx->output, NULL, ctx->argb_out,
-                          out_w * (int)sizeof(uint32_t)) != 0) {
+    if (!SDL_UpdateTexture(ctx->output, NULL, ctx->argb_out,
+                           out_w * (int)sizeof(uint32_t))) {
         fprintf(stderr, "[BPLUS_ORT] UpdateTexture failed: %s\n", SDL_GetError());
         ctx->metrics.fallback_frames++;
         return NULL;

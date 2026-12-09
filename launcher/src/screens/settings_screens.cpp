@@ -21,12 +21,53 @@ void add_opts(App& app, Page& pg, const std::vector<std::string>& ids) {
 std::vector<Page> build_video(App& app) {
     Page p{"Vídeo", {}};
     add_opts(app, p, {"video.window_scale", "video.fullscreen", "video.linear_filter", "video.integer_scale",
-                      "video.internal_scale", "video.presentation_rate"});
+                      "video.internal_scale", "video.backend", "video.presentation_rate"});
+    p.rows.back().rebuild = true;
+    add_opts(app, p, {"ec.video.framegen"});
+    if (app.cfg.get("video.presentation_rate") != "0")
+        p.rows.push_back(info_row("⚠ Suavização de movimento ativa: adiciona +1 tick (~16,7 ms) de latência visual (desative em competitivo ou ao usar LSFG/Smooth Motion). Desliga automático em netplay e turbo."));
     p.rows.push_back(header_row("Widescreen"));
     add_opts(app, p, {"mods.widescreen.enabled", "mods.widescreen.aspect", "args.widescreen"});
     p.rows.back().rebuild = false;
+    p.rows.push_back(header_row("HUD de combate"));
+    add_opts(app, p, {"ec.video.hud_names"});
     p.rows.push_back(header_row("Imagem entrelaçada"));
     add_opts(app, p, {"args.interlace"});
+    p.rows.push_back(header_row("Geração de quadros (externa)"));
+    {
+        Row ls = action_row(
+            "Aplicar ajustes p/ Lossless Scaling (LSFG)",
+            "Define tela cheia Sem borda (captura WGC) e desliga a suavização de movimento nativa (0) para evitar dupla interpolação com o Lossless Scaling. Mantém seus ajustes de B+, Modo C e shader.",
+            [](App& a) {
+                a.cfg.set("video.fullscreen", "1");
+                a.cfg.set("video.presentation_rate", "0");
+                a.log("preset video: lossless_scaling");
+                a.toast("Ajustes de Lossless Scaling aplicados (Sem borda, suavização nativa desligada).");
+            },
+            true);
+        bool ready = app.cfg.get("video.fullscreen") == "1" && app.cfg.get("video.presentation_rate") == "0";
+        ls.value = [ready](App&) { return ready ? std::string("✓ pronto") : std::string("Enter para aplicar"); };
+        if (ready) ls.tint = Color::hex(0x6fe38a);
+        p.rows.push_back(std::move(ls));
+    }
+    p.rows.push_back(info_row("Atalho padrão do Lossless Scaling: Ctrl+Alt+S. Recomendado: LSFG 3.x Fixed 2x, Escala Off (com B+/shader), captura WGC e G-Sync. Atenção: adiciona latência em jogo de luta."));
+    {
+        Row sm = action_row(
+            "Aplicar ajustes p/ NVIDIA Smooth Motion",
+            "Define Backend Direct3D 12 (SDL_gpu) e desliga a suavização de movimento nativa (0) para o driver RTX 50 engatar sem dupla interpolação.",
+            [](App& a) {
+                a.cfg.set("video.backend", "d3d12");
+                a.cfg.set("video.presentation_rate", "0");
+                a.log("preset video: smooth_motion");
+                a.toast("Ajustes de Smooth Motion aplicados (Direct3D 12, suavização nativa desligada).");
+            },
+            true);
+        bool sm_ready = app.cfg.get("video.backend") == "d3d12" && app.cfg.get("video.presentation_rate") == "0";
+        sm.value = [sm_ready](App&) { return sm_ready ? std::string("✓ pronto") : std::string("Enter para aplicar"); };
+        if (sm_ready) sm.tint = Color::hex(0x6fe38a);
+        p.rows.push_back(std::move(sm));
+    }
+    p.rows.push_back(info_row("NVIDIA Smooth Motion (RTX 50): no NVIDIA App, adicione EternalChampionsRecomp.exe e ative Smooth Motion. Sprites 30 Hz podem borrar em FG do driver."));
     return {p};
 }
 
@@ -184,8 +225,8 @@ std::vector<Page> build_enhance(App& app) {
         };
         pr.rebuild = true;
         sh.rows.push_back(pr);
-        sh.rows.push_back(action_row("Escolher .glslp…", "Usa um preset do RetroArch (.glslp) de qualquer pasta.", [](App& a) {
-            std::string f = pick_open_file(a, "Escolher preset de shader", {{"Presets RetroArch (*.glslp)", "*.glslp"}, {"Todos (*.*)", "*.*"}}, a.root_dir / "assets" / "shaders");
+        sh.rows.push_back(action_row("Escolher shader (.slangp)…", "Usa um preset do RetroArch (.slangp) de qualquer pasta.", [](App& a) {
+            std::string f = pick_open_file(a, "Escolher preset de shader", {{"Presets RetroArch (*.slangp)", "*.slangp"}, {"Todos (*.*)", "*.*"}}, a.root_dir / "assets" / "shaders");
             if (!f.empty()) { a.cfg.set("ec.video.shader_preset", f); a.cfg.set("ec.video.shader_params", ""); }
         }, true));
 

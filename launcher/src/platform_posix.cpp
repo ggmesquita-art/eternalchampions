@@ -6,7 +6,7 @@
 #include <cerrno>
 #include <csignal>
 #include <cstring>
-#include <SDL.h>
+#include <SDL3/SDL.h>
 #include <fcntl.h>
 #include <poll.h>
 #include <sys/wait.h>
@@ -55,7 +55,7 @@ bool capture_stdout(const std::vector<std::string>& args, std::string* out, int*
         else break;
     }
     ::close(pfd[0]);
-    SDL_FlushEvents(SDL_FIRSTEVENT, SDL_LASTEVENT);   // descarta cliques/teclas dados durante o dialogo
+    SDL_FlushEvents(SDL_EVENT_FIRST, SDL_EVENT_LAST);   // descarta cliques/teclas dados durante o dialogo
     int st = 0;
     while (::waitpid(pid, &st, 0) < 0 && errno == EINTR) {}
     *code = WIFEXITED(st) ? WEXITSTATUS(st) : -1;

@@ -1,14 +1,14 @@
 # Shaders and presets
 
-Format: RetroArch `.glslp` + legacy libretro GLSL (`.glsl`). Presets work in RetroArch unchanged; keys prefixed `ec_` are engine extensions that RetroArch ignores.
+Format: RetroArch `.slangp` + `.slang` (precompiled in build time to DXIL, SPIR-V, and MSL for `SDL_gpu`). Keys prefixed `ec_` are engine extensions that RetroArch ignores.
 
-- `libretro/` - shaders copied from libretro/glsl-shaders (see its README).
-- `ec/` - project shaders (`ec-dedither.glsl`: CBOD/SGENPT de-dither, native pass, mirrors `s_dedither_cs`).
-- `presets/` - curated presets.
+- `libretro-slang/` - shaders copied from `libretro/slang-shaders` (`fsr`, `anti-aliasing/fxaa`, `scalefx`, `xbr/super-xbr`).
+- `ec/` - project shaders (`ec-dedither.slang`: CBOD/SGENPT de-dither, native pass, mirrors `neural/infer/shaders/bplus_dedither.hlsl`).
+- `presets/` - curated presets (`.slangp`).
 
 | Preset | Passes | Neural B+ | Purpose |
 |---|---|---|---|
-| `remaster-crisp` | RCAS (viewport) | yes (v3 fast, runs before the chain) | clean remaster, sharpened |
+| `remaster-crisp` | RCAS (source) | yes (v3 fast, runs before the chain) | clean remaster, sharpened |
 | `remaster-hq` | EASU (viewport) + RCAS | yes (v3 HQ) | best quality, strong GPUs |
 | `remaster-smooth` | FXAA (viewport, linear) | yes (v3 fast) | smoother than crisp, no halo |
 | `lite-scalefx` | ec-dedither, ScaleFX x5, EASU, RCAS | no | weak GPUs, pixel-art smoothing |
@@ -17,8 +17,8 @@ Format: RetroArch `.glslp` + legacy libretro GLSL (`.glsl`). Presets work in Ret
 
 ## Usage
 
-- `--shader-preset remaster-crisp` (name of a file in `presets/`, without extension)
-- `--shader-preset C:\path\any.glslp` (any RetroArch preset by path)
+- `--shader-preset remaster-crisp` (name of a `.slangp` file in `presets/`, without extension)
+- `--shader-preset C:\path\any.slangp` (any compiled/built-in RetroArch `.slangp` preset by path)
 - `--shader-param NAME=value` (override a `#pragma parameter`, e.g. `--shader-param FSR_SHARPENING=0.1`)
 - `settings.ini`: `[ec.video]` `shader_preset=remaster-crisp`
 - `--shader-preset off` disables the chain.

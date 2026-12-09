@@ -11,8 +11,12 @@
  */
 
 #include "ec_video.h"
+#include "ec_framegen.h"
 #include "ec_hd.h"
-#include "ec_bplus_gl.h"
+#include "ec_hud_names.h"
+#include "ec_interp.h"
+#include "ec_pause.h"
+#include "ec_bplus_gpu.h"
 #include "ec_bplus_ort.h"
 #include "ec_shader_chain.h"
 #include "genesis_runtime.h"
@@ -47,12 +51,16 @@ static int        s_bplus_budget_cli_set = 0;
 static double     s_bplus_budget_ms = 0.0;
 static int        s_bplus_intensity_cli_set = 0;
 static double     s_bplus_intensity = 1.0;
-enum { EC_BPLUS_BACKEND_AUTO = 0, EC_BPLUS_BACKEND_GL = 1, EC_BPLUS_BACKEND_CUDA = 2 };
+enum {
+    EC_BPLUS_BACKEND_AUTO = 0,
+    EC_BPLUS_BACKEND_CUDA = 1,
+    EC_BPLUS_BACKEND_GPU  = 2
+};
 static int        s_bplus_backend = EC_BPLUS_BACKEND_AUTO;
 static int        s_bplus_backend_cli_set = 0;
 static EcBplusDeditherMode s_bplus_dedither = EC_BPLUS_DEDITHER_OFF;
 static int        s_bplus_dedither_cli_set = 0;
-static EcBplusGl *s_bplus_gl = NULL;
+static EcBplusGpu *s_bplus_gpu = NULL;
 static EcBplusOrt *s_bplus_ort = NULL;
 static int        s_bplus_checked = 0;
 
@@ -514,10 +522,18 @@ static uint8_t  s_sat_layer_pend_set[80];
 static uint16_t s_sat_layer_act[80];
 static uint16_t s_sat_objid_pend[80];   /* ($40,a0) do objeto dono de cada entrada da SAT */
 static uint16_t s_sat_objid_act[80];
+static uint16_t s_sat_actor_pend[80];   /* 68K WRAM address a0 of owning actor (0 for HUD) */
+static uint16_t s_sat_actor_act[80];
+static int16_t  s_sat_ax_pend[80];      /* Sub_E684 anchor screen X (a0+$4A - $CD14) */
+static int16_t  s_sat_ax_act[80];
+static int16_t  s_sat_ay_pend[80];      /* Sub_E684 anchor screen Y (a0+$4C - $CD12) */
+static int16_t  s_sat_ay_act[80];
 static int16_t  s_sat_xadj[80];      /* comp por indice da SAT no quadro corrente */
 
 void ec_video_reset_ws_state(void)
 {
+    ec_interp_reset();
+    ec_framegen_reset();
     s_extra_pend_n = 0;
     s_extra_act_n  = 0;
     s_snap_valid   = 0;
@@ -527,6 +543,12 @@ void ec_video_reset_ws_state(void)
     memset(s_sat_layer_act, 0, sizeof(s_sat_layer_act));
     memset(s_sat_objid_pend, 0, sizeof(s_sat_objid_pend));
     memset(s_sat_objid_act, 0, sizeof(s_sat_objid_act));
+    memset(s_sat_actor_pend, 0, sizeof(s_sat_actor_pend));
+    memset(s_sat_actor_act, 0, sizeof(s_sat_actor_act));
+    memset(s_sat_ax_pend, 0, sizeof(s_sat_ax_pend));
+    memset(s_sat_ax_act, 0, sizeof(s_sat_ax_act));
+    memset(s_sat_ay_pend, 0, sizeof(s_sat_ay_pend));
+    memset(s_sat_ay_act, 0, sizeof(s_sat_ay_act));
     memset(s_sat_xadj, 0, sizeof(s_sat_xadj));
 }
 
@@ -589,7 +611,7 @@ static void ec_collect_xculled_object(uint16_t a0)
 
 void ec_video_on_sprite_hook(uint32_t pc)
 {
-    if (s_mode == EC_VIDEO_OFF)
+    if (s_mode == EC_VIDEO_OFF && !ec_interp_is_enabled())
         return;
     if (pc == 0x00E684u) {
         s_extra_pend_n = 0;
@@ -605,21 +627,30 @@ void ec_video_on_sprite_hook(uint32_t pc)
          * objeto (ou o que for escrito depois de Sub_E684, ex.: terminador) nao herda a
          * camada. Objeto pulado/descartado: o seguinte comeca no mesmo indice e sobrescreve. */
         if (idx < 80u) {
-            uint16_t layer = (a0 != 0u && ec_ram16((unsigned)a0 + 0x18u) == 8u)
-                                 ? ec_ram16((unsigned)a0 + 0x4Eu) : 0u;
-            unsigned cnt = (a0 != 0u) ? ec_ram16((unsigned)a0 + 0x0Eu) : 0u;
-            uint16_t oid = (a0 != 0u) ? ec_ram16((unsigned)a0 + 0x40u) : 0u;
-            unsigned end = idx + cnt;
+            uint16_t t18   = (a0 != 0u) ? ec_ram16((unsigned)a0 + 0x18u) : 0u;
+            uint16_t layer = (a0 != 0u && t18 == 8u) ? ec_ram16((unsigned)a0 + 0x4Eu) : 0u;
+            unsigned cnt   = (a0 != 0u) ? ec_ram16((unsigned)a0 + 0x0Eu) : 0u;
+            uint16_t oid   = (a0 != 0u) ? ec_ram16((unsigned)a0 + 0x40u) : 0u;
+            uint16_t actor = (a0 != 0u && t18 != 6u) ? a0 : 0u;
+            int16_t  ax    = actor ? (int16_t)(ec_ram16((unsigned)a0 + 0x4Au) - ec_ram16(0xCD14u)) : 0;
+            int16_t  ay    = actor ? (int16_t)(ec_ram16((unsigned)a0 + 0x4Cu) - ec_ram16(0xCD12u)) : 0;
+            unsigned end   = idx + cnt;
             if (end > 80u)
                 end = 80u;
             for (unsigned i = idx; i < end; ++i) {
                 s_sat_layer_pend[i]     = layer;
                 s_sat_objid_pend[i]     = oid;
+                s_sat_actor_pend[i]     = actor;
+                s_sat_ax_pend[i]        = ax;
+                s_sat_ay_pend[i]        = ay;
                 s_sat_layer_pend_set[i] = 1;
             }
             if (end < 80u) {
                 s_sat_layer_pend[end]     = 0u;
                 s_sat_objid_pend[end]     = 0u;
+                s_sat_actor_pend[end]     = 0u;
+                s_sat_ax_pend[end]        = 0;
+                s_sat_ay_pend[end]        = 0;
                 s_sat_layer_pend_set[end] = 1;
             }
         }
@@ -1106,20 +1137,30 @@ static void ec_video_scanline_lazy(const GVDP *vdp, int line, int native_w,
             if (fd64 == s_snap_fd64) {
                 memcpy(s_extra_act, s_extra_pend, (size_t)s_extra_pend_n * sizeof(EcExtraSpr));
                 s_extra_act_n = s_extra_pend_n;
-                uint16_t cur = 0u, curid = 0u;
+                uint16_t cur = 0u, curid = 0u, curact = 0u;
+                int16_t  curax = 0, curay = 0;
                 for (int i = 0; i < 80; ++i) {
                     if (s_sat_layer_pend_set[i]) {
-                        cur   = s_sat_layer_pend[i];
-                        curid = s_sat_objid_pend[i];
+                        cur    = s_sat_layer_pend[i];
+                        curid  = s_sat_objid_pend[i];
+                        curact = s_sat_actor_pend[i];
+                        curax  = s_sat_ax_pend[i];
+                        curay  = s_sat_ay_pend[i];
                     }
                     s_sat_layer_act[i] = cur;
                     s_sat_objid_act[i] = curid;
+                    s_sat_actor_act[i] = curact;
+                    s_sat_ax_act[i]    = curax;
+                    s_sat_ay_act[i]    = curay;
                 }
             } else {
                 /* Entrada/troca de arena: a lista pendente pode ser de outro estado. */
                 s_extra_act_n = 0;
                 memset(s_sat_layer_act, 0, sizeof(s_sat_layer_act));
                 memset(s_sat_objid_act, 0, sizeof(s_sat_objid_act));
+                memset(s_sat_actor_act, 0, sizeof(s_sat_actor_act));
+                memset(s_sat_ax_act, 0, sizeof(s_sat_ax_act));
+                memset(s_sat_ay_act, 0, sizeof(s_sat_ay_act));
             }
             {
                 int dx = s_snap_x0 - left;
@@ -1176,6 +1217,164 @@ static void ec_video_scanline_lazy(const GVDP *vdp, int line, int native_w,
     }
 }
 
+static int s_fg_cram_prev_valid = 0;
+static uint16_t s_fg_cram_prev[GVDP_CRAM_ENTRIES];
+
+static void ec_video_presentation_configure(int enabled)
+{
+    ec_interp_configure(enabled);
+    ec_framegen_configure(enabled);
+    s_fg_cram_prev_valid = 0;
+}
+
+static void ec_video_presentation_reset(void)
+{
+    ec_interp_reset();
+    ec_framegen_reset();
+    s_fg_cram_prev_valid = 0;
+}
+
+static int ec_video_presentation_state_load(const void *src, size_t size, int apply)
+{
+    int ok = ec_interp_state_load(src, size, apply);
+    if (apply) {
+        ec_framegen_reset();
+        s_fg_cram_prev_valid = 0;
+    }
+    return ok;
+}
+
+static int ec_video_interpolate(double phase, uint32_t *out, int stride, int height)
+{
+    if (ec_framegen_want_flow() && !ec_framegen_is_gpu_failed()) {
+        ec_framegen_set_phase(phase);
+        return 0;
+    }
+    return ec_interp_render(phase, out, stride, height);
+}
+
+static void ec_video_presentation_capture(const GVDP *vdp, int line,
+                                          const uint32_t *image, int width,
+                                          int native_w,
+                                          const struct GVDPRasterRow *raster)
+{
+    (void)image;
+    if (!ec_interp_is_enabled() || !vdp || line < 0 || line >= 224)
+        return;
+
+    static EcInterpLayer s_ctx_layers[EC_INTERP_LAYER_MAX];
+    static EcInterpExtra s_ctx_extras[EC_INTERP_EXTRA_MAX];
+    static int s_ctx_nlayers = 0;
+    static int s_ctx_nextras = 0;
+    static uint16_t s_interp_43_fd64 = 0xFFFFu;
+
+    int ws_active = (s_snap_valid && s_snap_arena && width > native_w && width <= GVDP_MAX_WIDTH);
+    uint16_t fd64 = ec_ram16(0xFD64u);
+    int is_arena  = ec_is_arena_state();
+
+    if (line == 0) {
+        if (ws_active) {
+            int nl = s_snap_nlayers < EC_INTERP_LAYER_MAX ? s_snap_nlayers : EC_INTERP_LAYER_MAX;
+            for (int i = 0; i < nl; ++i) {
+                memcpy(s_ctx_layers[i].raw, s_snap_layers[i].raw, EC_INTERP_LAYER_SZ);
+                s_ctx_layers[i].a1      = s_snap_layers[i].a1;
+                s_ctx_layers[i].a0      = s_snap_layers[i].a0;
+                s_ctx_layers[i].d5      = s_snap_layers[i].d5;
+                s_ctx_layers[i].addr    = s_snap_layers[i].addr;
+                s_ctx_layers[i].slot_ok = s_snap_layers[i].slot_ok;
+            }
+            s_ctx_nlayers = nl;
+            int ne = s_extra_act_n < EC_INTERP_EXTRA_MAX ? s_extra_act_n : EC_INTERP_EXTRA_MAX;
+            for (int i = 0; i < ne; ++i) {
+                s_ctx_extras[i].x     = s_extra_act[i].x;
+                s_ctx_extras[i].y     = s_extra_act[i].y;
+                s_ctx_extras[i].szw   = s_extra_act[i].szw;
+                s_ctx_extras[i].attr  = s_extra_act[i].attr;
+                s_ctx_extras[i].ord   = s_extra_act[i].ord;
+                s_ctx_extras[i].layer = s_extra_act[i].layer;
+            }
+            s_ctx_nextras = ne;
+            s_interp_43_fd64 = 0xFFFFu;
+        } else {
+            s_ctx_nlayers = 0;
+            s_ctx_nextras = 0;
+            if (is_arena) {
+                ec_refresh_frame_hud_sat(vdp);
+                if (fd64 == s_interp_43_fd64) {
+                    uint16_t curid = 0u, curact = 0u;
+                    int16_t  curax = 0, curay = 0;
+                    for (int i = 0; i < 80; ++i) {
+                        if (s_sat_layer_pend_set[i]) {
+                            curid  = s_sat_objid_pend[i];
+                            curact = s_sat_actor_pend[i];
+                            curax  = s_sat_ax_pend[i];
+                            curay  = s_sat_ay_pend[i];
+                        }
+                        s_sat_objid_act[i] = curid;
+                        s_sat_actor_act[i] = curact;
+                        s_sat_ax_act[i]    = curax;
+                        s_sat_ay_act[i]    = curay;
+                    }
+                } else {
+                    memset(s_sat_objid_act, 0, sizeof(s_sat_objid_act));
+                    memset(s_sat_actor_act, 0, sizeof(s_sat_actor_act));
+                    memset(s_sat_ax_act, 0, sizeof(s_sat_ax_act));
+                    memset(s_sat_ay_act, 0, sizeof(s_sat_ay_act));
+                }
+                s_interp_43_fd64 = fd64;
+            } else {
+                s_interp_43_fd64 = 0xFFFFu;
+            }
+        }
+    }
+
+    int left = (width - native_w) / 2;
+    if (left < 0) left = 0;
+    EcInterpFrameCtx ictx;
+    ictx.valid             = 1;
+    ictx.state_id          = fd64;
+    ictx.is_arena          = is_arena;
+    ictx.ws_active         = ws_active;
+    ictx.force_ok          = ws_active ? s_snap_force_ok : 0;
+    ictx.left              = left;
+    ictx.x0                = ws_active ? s_snap_x0 : left;
+    ictx.sat_is_hud        = s_sat_is_hud;
+    ictx.sat_xadj          = s_sat_xadj;
+    ictx.sat_objid         = s_sat_objid_act;
+    ictx.sat_actor         = s_sat_actor_act;
+    ictx.sat_ax            = s_sat_ax_act;
+    ictx.sat_ay            = s_sat_ay_act;
+    ictx.layers            = s_ctx_layers;
+    ictx.nlayers           = s_ctx_nlayers;
+    ictx.extras            = s_ctx_extras;
+    ictx.nextras           = s_ctx_nextras;
+    ictx.last_floor_line   = s_last_floor_line;
+    ictx.frame_had_display = s_frame_had_display;
+    ec_interp_capture_line(vdp, line, width, native_w, raster, &ictx);
+
+    if (line == 223) {
+        int cram_cut = 0;
+        if (s_fg_cram_prev_valid) {
+            int jumps = 0;
+            for (int i = 0; i < GVDP_CRAM_ENTRIES; ++i) {
+                uint16_t a = s_fg_cram_prev[i], b = vdp->cram[i];
+                int dr = abs((int)(a & 0xE) - (int)(b & 0xE));
+                int dg = abs((int)((a >> 4) & 0xE) - (int)((b >> 4) & 0xE));
+                int db = abs((int)((a >> 8) & 0xE) - (int)((b >> 8) & 0xE));
+                if (dr > 4 || dg > 4 || db > 4)
+                    ++jumps;
+            }
+            if (jumps > 40)
+                cram_cut = 1;
+        }
+        memcpy(s_fg_cram_prev, vdp->cram, sizeof(s_fg_cram_prev));
+        s_fg_cram_prev_valid = 1;
+        ec_framegen_on_tick(fd64, is_arena,
+                            ((vdp->reg[1] & 0x40u) != 0u) || s_frame_had_display,
+                            ec_pause_is_active(), cram_cut);
+    }
+}
+
 int ec_video_load_hd_manifest(const char *path)
 {
     int total = ec_hd_load_manifest(path);
@@ -1222,15 +1421,18 @@ void ec_video_set_bplus_backend(const char *backend)
     if (!backend || !*backend)
         return;
     s_bplus_backend_cli_set = 1;
-    if (strcmp(backend, "gl") == 0)
-        s_bplus_backend = EC_BPLUS_BACKEND_GL;
-    else if (strcmp(backend, "cuda") == 0 || strcmp(backend, "ort") == 0 ||
+    if (strcmp(backend, "gpu") == 0 || strcmp(backend, "sdl_gpu") == 0)
+        s_bplus_backend = EC_BPLUS_BACKEND_GPU;
+    else if (strcmp(backend, "gl") == 0) {
+        fprintf(stderr, "[EC_VIDEO] aviso: --bplus-backend gl depreciado; usando gpu (SDL_gpu)\n");
+        s_bplus_backend = EC_BPLUS_BACKEND_GPU;
+    } else if (strcmp(backend, "cuda") == 0 || strcmp(backend, "ort") == 0 ||
              strcmp(backend, "onnx") == 0)
         s_bplus_backend = EC_BPLUS_BACKEND_CUDA;
     else if (strcmp(backend, "auto") == 0)
         s_bplus_backend = EC_BPLUS_BACKEND_AUTO;
     else
-        fprintf(stderr, "[EC_VIDEO] --bplus-backend desconhecido '%s' (auto|cuda|gl)\n",
+        fprintf(stderr, "[EC_VIDEO] --bplus-backend desconhecido '%s' (auto|gpu|cuda)\n",
                 backend);
 }
 
@@ -1284,8 +1486,12 @@ static int ec_resolve_bplus_backend(void)
         return s_bplus_backend;
     const char *env = getenv("EC_BPLUS_BACKEND");
     if (env && *env) {
-        if (strcmp(env, "gl") == 0)
-            return EC_BPLUS_BACKEND_GL;
+        if (strcmp(env, "gpu") == 0 || strcmp(env, "sdl_gpu") == 0)
+            return EC_BPLUS_BACKEND_GPU;
+        if (strcmp(env, "gl") == 0) {
+            fprintf(stderr, "[EC_VIDEO] aviso: EC_BPLUS_BACKEND=gl depreciado; usando gpu (SDL_gpu)\n");
+            return EC_BPLUS_BACKEND_GPU;
+        }
         if (strcmp(env, "cuda") == 0 || strcmp(env, "ort") == 0 || strcmp(env, "onnx") == 0)
             return EC_BPLUS_BACKEND_CUDA;
         if (strcmp(env, "auto") == 0)
@@ -1339,7 +1545,8 @@ static int ec_video_present_gpu_enabled(void)
 {
     if (ec_shader_chain_active())
         ec_apply_preset_bplus_once();
-    return ec_bplus_is_enabled() || ec_hd_is_active() || ec_shader_chain_active();
+    return ec_bplus_is_enabled() || ec_hd_is_active() ||
+           ec_shader_chain_active() || ec_framegen_want_flow();
 }
 
 static const char *ec_resolve_bplus_model_path(void)
@@ -1468,6 +1675,12 @@ static struct SDL_Texture *ec_video_present_gpu(
     if (!ec_video_present_gpu_enabled())
         return NULL;
 
+    int use_flow = ec_framegen_want_flow() &&
+                   !ec_framegen_is_gpu_failed() &&
+                   (SDL_GetGPURendererDevice(renderer) != NULL);
+    if (use_flow && !ec_framegen_needs_base_render())
+        return ec_framegen_process(renderer, NULL, argb, width, height, stride_px);
+
     struct SDL_Texture *base_tex = NULL;
     if (ec_bplus_is_enabled()) {
         if (!s_bplus_checked) {
@@ -1478,52 +1691,52 @@ static struct SDL_Texture *ec_video_present_gpu(
             float intensity = (float)ec_resolve_bplus_intensity();
             EcBplusDeditherMode dedither = ec_resolve_bplus_dedither();
             int backend = ec_resolve_bplus_backend();
-            /* G4.2: o caminho ORT/CUDA faz ida-e-volta CPU<->GPU por frame (~15 ms no
-             * v3 fast vs ~1,9 ms do GL otimizado), entao `auto` prefere GL e so cai
-             * no CUDA se o GL 4.3 nao existir. `cuda` explicito continua disponivel. */
             int ort_ok = (intensity == 1.0f && dedither == EC_BPLUS_DEDITHER_OFF);
-            int want_gl = 0;
+            int has_sdl_gpu = (SDL_GetGPURendererDevice(renderer) != NULL);
 
-            if (backend == EC_BPLUS_BACKEND_CUDA) {
+            if (backend == EC_BPLUS_BACKEND_GPU) {
+                s_bplus_gpu = ec_bplus_gpu_create(renderer, wpath, budget);
+                if (!s_bplus_gpu)
+                    fprintf(stderr, "[EC_VIDEO] Mode B+ SDL_gpu unavailable; retaining Modo A/B fallback\n");
+            } else if (backend == EC_BPLUS_BACKEND_CUDA) {
                 if (ort_ok) {
                     s_bplus_ort = ec_bplus_ort_create(renderer, activation, opath, budget);
                     if (!s_bplus_ort)
                         fprintf(stderr, "[EC_VIDEO] Mode B+ CUDA unavailable; retaining Modo A/B fallback\n");
                 } else {
-                    want_gl = 1;
                     if (dedither != EC_BPLUS_DEDITHER_OFF)
-                        fprintf(stderr, "[EC_VIDEO] CUDA backend does not support --bplus-dedither; using GL\n");
+                        fprintf(stderr, "[EC_VIDEO] CUDA backend does not support --bplus-dedither; using SDL_gpu\n");
                     else
-                        fprintf(stderr, "[EC_VIDEO] CUDA backend requires intensity=1.0 (got %.3f); using GL\n",
+                        fprintf(stderr, "[EC_VIDEO] CUDA backend requires intensity=1.0 (got %.3f); using SDL_gpu\n",
                                 intensity);
+                    if (has_sdl_gpu)
+                        s_bplus_gpu = ec_bplus_gpu_create(renderer, wpath, budget);
                 }
             } else {
-                want_gl = 1;
+                if (has_sdl_gpu)
+                    s_bplus_gpu = ec_bplus_gpu_create(renderer, wpath, budget);
+                if (!s_bplus_gpu && ort_ok) {
+                    fprintf(stderr, "[EC_VIDEO] B+ SDL_gpu indisponivel; tentando CUDA/ORT\n");
+                    s_bplus_ort = ec_bplus_ort_create(renderer, activation, opath, budget);
+                }
+                if (!s_bplus_gpu && !s_bplus_ort)
+                    fprintf(stderr, "[EC_VIDEO] Mode B+ unavailable; retaining Modo A/B fallback\n");
             }
-
-            if (!s_bplus_ort && want_gl)
-                s_bplus_gl = ec_bplus_gl_create(renderer, activation, wpath, budget);
-            if (!s_bplus_ort && !s_bplus_gl && backend == EC_BPLUS_BACKEND_AUTO && ort_ok) {
-                fprintf(stderr, "[EC_VIDEO] B+ GL indisponivel; tentando CUDA/ORT\n");
-                s_bplus_ort = ec_bplus_ort_create(renderer, activation, opath, budget);
-            }
-            if (!s_bplus_ort && !s_bplus_gl && want_gl)
-                fprintf(stderr, "[EC_VIDEO] Mode B+ unavailable; retaining Modo A/B fallback\n");
 
             if (s_bplus_ort)
                 ec_bplus_ort_set_intensity(s_bplus_ort, intensity);
-            if (s_bplus_gl) {
-                ec_bplus_gl_set_intensity(s_bplus_gl, intensity);
-                ec_bplus_gl_set_dedither(s_bplus_gl, dedither);
+            if (s_bplus_gpu) {
+                ec_bplus_gpu_set_intensity(s_bplus_gpu, intensity);
+                ec_bplus_gpu_set_dedither(s_bplus_gpu, dedither);
             }
         }
-        if (s_bplus_ort)
+        if (s_bplus_gpu)
+            base_tex = ec_bplus_gpu_process(s_bplus_gpu, argb, width, height, stride_px);
+        else if (s_bplus_ort)
             base_tex = ec_bplus_ort_process(s_bplus_ort, argb, width, height, stride_px);
-        else if (s_bplus_gl)
-            base_tex = ec_bplus_gl_process(s_bplus_gl, argb, width, height, stride_px);
     }
 
-    if (ec_hd_is_active()) {
+    if (ec_hd_is_active() && (use_flow || !ec_interp_is_fractional_subframe())) {
         base_tex = ec_hd_composite_gpu(renderer, activation, base_tex,
                                        argb, width, height, stride_px,
                                        &g_machine.vdp, ec_ram16(0xFD64u));
@@ -1532,13 +1745,17 @@ static struct SDL_Texture *ec_video_present_gpu(
         struct SDL_Texture *shaded =
             ec_shader_chain_process(renderer, base_tex, argb, width, height, stride_px);
         if (shaded)
-            return shaded;
+            base_tex = shaded;
     }
+    if (use_flow)
+        return ec_framegen_process(renderer, base_tex, argb, width, height, stride_px);
     return base_tex;
 }
 
 static void ec_video_present_gpu_destroy(void)
 {
+    ec_framegen_destroy();
+    ec_interp_destroy();
     ec_shader_chain_destroy();
     ec_hd_destroy_gpu();
     if (s_bplus_ort) {
@@ -1554,19 +1771,34 @@ static void ec_video_present_gpu_destroy(void)
         ec_bplus_ort_destroy(s_bplus_ort);
         s_bplus_ort = NULL;
     }
-    if (s_bplus_gl) {
-        ec_bplus_gl_destroy(s_bplus_gl);
-        s_bplus_gl = NULL;
+    if (s_bplus_gpu) {
+        ec_bplus_gpu_destroy(s_bplus_gpu);
+        s_bplus_gpu = NULL;
     }
     s_bplus_checked = 0;
 }
 
+static void ec_video_overlay_scanline(const struct GVDP *vdp, int line,
+                                      uint32_t *out, int width)
+{
+    ec_hud_names_draw_line(vdp, out, width, line);
+    if (ec_pause_is_active())
+        ec_pause_draw_line(out, width, line);
+}
+
 const GameVideo g_ec_video = {
-    .configure           = ec_video_configure,
-    .enabled             = ec_video_enabled,
-    .width               = ec_video_width,
-    .scanline_lazy       = ec_video_scanline_lazy,
-    .present_gpu_enabled = ec_video_present_gpu_enabled,
-    .present_gpu         = ec_video_present_gpu,
-    .present_gpu_destroy = ec_video_present_gpu_destroy,
+    .configure                   = ec_video_configure,
+    .enabled                     = ec_video_enabled,
+    .width                       = ec_video_width,
+    .overlay_scanline            = ec_video_overlay_scanline,
+    .scanline_lazy               = ec_video_scanline_lazy,
+    .presentation_configure      = ec_video_presentation_configure,
+    .presentation_capture        = ec_video_presentation_capture,
+    .interpolate                 = ec_video_interpolate,
+    .presentation_reset          = ec_video_presentation_reset,
+    .presentation_state_save     = ec_interp_state_save,
+    .presentation_state_load     = ec_video_presentation_state_load,
+    .present_gpu_enabled         = ec_video_present_gpu_enabled,
+    .present_gpu                 = ec_video_present_gpu,
+    .present_gpu_destroy         = ec_video_present_gpu_destroy,
 };

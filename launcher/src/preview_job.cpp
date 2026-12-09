@@ -36,7 +36,7 @@ static int64_t mtime_of(const fs::path& p) {
     return (int64_t)fs::last_write_time(p, ec).time_since_epoch().count();
 }
 
-// arquivos externos que afetam a imagem: exe do jogo, pesos B+ (.bin/.onnx), preset .glslp e seus shaders, manifesto do Modo C
+// arquivos externos que afetam a imagem: exe do jogo, pesos B+ (.bin/.onnx), preset .slangp e seus shaders, manifesto do Modo C
 static std::string deps_signature(App& app) {
     std::ostringstream o;
     o << "exe=" << mtime_of(app.game_exe) << ";";
@@ -51,8 +51,11 @@ static std::string deps_signature(App& app) {
     std::string preset = app.cfg.get("ec.video.shader_preset");
     if (!preset.empty() && preset != "off") {
         fs::path pp = utf8_to_path(preset);
-        if (!(pp.has_extension() && fs::exists(pp))) pp = app.root_dir / "assets" / "shaders" / "presets" / utf8_to_path(preset + ".glslp");
-        o << "glslp=" << mtime_of(pp) << ";";
+        if (!(pp.has_extension() && fs::exists(pp))) {
+            fs::path base = app.root_dir / "assets" / "shaders" / "presets";
+            pp = base / utf8_to_path(preset + ".slangp");
+        }
+        o << "preset=" << mtime_of(pp) << ";";
         std::ifstream f(pp);
         std::string line;
         while (std::getline(f, line)) {
@@ -102,7 +105,7 @@ void PreviewJob::load(App& app, const std::string& key) {
     fs::path d = cache_dir(app);
     orig_ = app.render.load_png_texture(path_to_utf8(d / (key + "_orig.png")));
     enh_ = app.render.load_png_texture(path_to_utf8(d / (key + "_enh.png")), &enh_w_, &enh_h_);
-    if (orig_) SDL_SetTextureScaleMode(orig_, SDL_ScaleModeNearest);
+    if (orig_) SDL_SetTextureScaleMode(orig_, SDL_SCALEMODE_NEAREST);
     std::ifstream k(d / (key + "_kind.txt"));
     std::getline(k, enh_kind_);
     shown_key_ = key;

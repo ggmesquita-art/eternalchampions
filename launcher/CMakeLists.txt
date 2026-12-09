@@ -1,8 +1,8 @@
 # EternalChampions[.exe] - launcher (Windows, Linux, macOS) (ver launcher/PLAN.md). Incluido por game/CMakeLists.txt
-# (EC_BUILD_LAUNCHER); reutiliza SDL2/PNG ja encontrados la.
+# (EC_BUILD_LAUNCHER); reutiliza SDL3/PNG ja encontrados la.
 cmake_minimum_required(VERSION 3.16)
-if(NOT TARGET SDL2::SDL2)
-    find_package(SDL2 REQUIRED CONFIG)
+if(NOT TARGET SDL3::SDL3)
+    find_package(SDL3 3.4 REQUIRED CONFIG)
     find_package(PNG REQUIRED)
 endif()
 
@@ -70,13 +70,16 @@ if(MSVC)
     target_link_options(EternalChampions PRIVATE /DEBUG /OPT:REF /OPT:ICF)   # PDB ao lado do exe (pilhas de crash legiveis)
 endif()
 if(WIN32)
-    target_link_libraries(EternalChampions PRIVATE ec_remaster_core SDL2::SDL2main SDL2::SDL2 PNG::PNG comdlg32 gdi32 shell32 user32 ole32)
+    target_link_libraries(EternalChampions PRIVATE ec_remaster_core SDL3::SDL3 PNG::PNG comdlg32 gdi32 shell32 user32 ole32)
 else()
-    target_link_libraries(EternalChampions PRIVATE ec_remaster_core SDL2::SDL2 PNG::PNG)
+    target_link_libraries(EternalChampions PRIVATE ec_remaster_core SDL3::SDL3 PNG::PNG)
     find_package(Threads REQUIRED)
     target_link_libraries(EternalChampions PRIVATE Threads::Threads)
     if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         target_link_libraries(EternalChampions PRIVATE ${CMAKE_DL_LIBS})
+        set_target_properties(EternalChampions PROPERTIES
+            BUILD_RPATH "$ORIGIN"
+            INSTALL_RPATH "$ORIGIN")
     endif()
     if(NOT MSVC)
         target_compile_options(EternalChampions PRIVATE -Wall)

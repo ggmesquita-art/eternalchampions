@@ -1,0 +1,53 @@
+# lite-scalefx: NO neural stage. ec-dedither (native) -> ScaleFX (3x) -> EASU to viewport -> RCAS light.
+# For weak GPUs. Use: --shader-preset lite-scalefx
+shaders = 8
+
+shader0 = ../ec/ec-dedither.slang
+alias0 = "refpass"
+filter_linear0 = false
+scale_type0 = source
+scale0 = 1.0
+
+shader1 = ../libretro-slang/scalefx/scalefx-pass0.slang
+alias1 = "scalefx_pass0"
+filter_linear1 = false
+scale_type1 = source
+scale1 = 1.0
+float_framebuffer1 = true
+
+shader2 = ../libretro-slang/scalefx/scalefx-pass1.slang
+filter_linear2 = false
+scale_type2 = source
+scale2 = 1.0
+float_framebuffer2 = true
+
+shader3 = ../libretro-slang/scalefx/scalefx-pass2.slang
+filter_linear3 = false
+scale_type3 = source
+scale3 = 1.0
+
+shader4 = ../libretro-slang/scalefx/scalefx-pass3.slang
+filter_linear4 = false
+scale_type4 = source
+scale4 = 1.0
+
+shader5 = ../libretro-slang/scalefx/scalefx-pass4.slang
+filter_linear5 = false
+scale_type5 = source
+scale5 = 3.0
+
+shader6 = ../libretro-slang/fsr/fsr-pass0.slang
+filter_linear6 = true
+scale_type6 = viewport
+scale6 = 1.0
+wrap_mode6 = "clamp_to_edge"
+
+shader7 = ../libretro-slang/fsr/fsr-pass1.slang
+filter_linear7 = true
+scale_type7 = source
+scale7 = 1.0
+wrap_mode7 = "clamp_to_edge"
+
+EC_DEDITHER_MODE = 2.0
+FSR_SHARPENING = 0.5
+FSR_FILMGRAIN = 0.0

@@ -1,6 +1,6 @@
 // Canvas virtual 1280x720 em render target, escalado para a janela com letterbox.
 #pragma once
-#include <SDL.h>
+#include <SDL3/SDL.h>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -14,7 +14,7 @@ struct Color {
         return Color{(uint8_t)(rgb >> 16), (uint8_t)(rgb >> 8), (uint8_t)rgb, a};
     }
     Color with_alpha(uint8_t na) const { Color c = *this; c.a = na; return c; }
-    SDL_Color sdl() const { return SDL_Color{r, g, b, a}; }
+    SDL_FColor sdl() const { return SDL_FColor{r / 255.f, g / 255.f, b / 255.f, a / 255.f}; }
 };
 Color lerp(Color a, Color b, float t);
 

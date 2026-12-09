@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Validate assets/shaders/presets/*.glslp: every shaderN / textures path must exist."""
+"""Validate assets/shaders/presets/*.slangp: every shaderN / textures path must exist."""
 import re
 import sys
 from pathlib import Path
@@ -21,7 +21,7 @@ def parse(path):
 
 def main():
     bad = 0
-    files = sorted(PRESETS.glob("*.glslp"))
+    files = sorted(PRESETS.glob("*.slangp"))
     if not files:
         print("no presets found")
         return 1

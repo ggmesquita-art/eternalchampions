@@ -10,8 +10,8 @@ O projeto suporta compilação e execução nativa em dois ambientes principais,
 
 | Binário | Plataforma Alvo | Toolchain / Backend | Tecnologias Utilizadas |
 |---|---|---|---|
-| `build/EternalChampionsRecomp.exe` | **Windows Nativo (x64)** | MSVC (Visual Studio 2022) + CMake (Ninja) | SDL2 nativo, Direct3D11/12, OpenGL 4.3+, ONNX Runtime nativo (`onnxruntime.dll`), XInput/DirectInput |
-| `build/EternalChampionsRecomp` | **Linux (x64) / macOS (não testado)** | GCC / Clang + CMake (Ninja) | SDL2 (X11 / Wayland), Mesa D3D12/OpenGL, ALSA / PulseAudio |
+| `build/EternalChampionsRecomp.exe` | **Windows Nativo (x64)** | MSVC (Visual Studio 2022) + CMake (Ninja) | SDL3 (`SDL_gpu` Direct3D 12 / Vulkan / fallback Software), ONNX Runtime nativo (`onnxruntime.dll`), XInput/DirectInput |
+| `build/EternalChampionsRecomp` | **Linux (x64) / macOS (Apple Silicon arm64)** | GCC / Clang + CMake (Ninja) | SDL3 (`SDL_gpu` Vulkan / Metal MSL / X11 / Wayland), ALSA / PulseAudio |
 
 Ambos os binários operam com recompilação estática 100% C do código Motorola 68000 original do cartucho Sega Genesis/Mega Drive (`eternal_champions_us.gen`), acoplados a módulos nativos de vídeo com suporte widescreen em tempo real (`game/ec_video.c`), motor neural B+ v1/v2/v3 (`neural/infer/`), síntese SoundFont em tempo real (`game/ec_audio.c`) e persistência determinística.
 
@@ -25,12 +25,13 @@ Ambos os binários operam com recompilação estática 100% C do código Motorol
 
 As variáveis de ambiente permitem configurar drivers de baixo nível da biblioteca SDL2, comportamento do runtime base do emulador (*GenesisRecomp*) e módulos especializados de *Eternal Champions*.
 
-### 2.1 Variáveis SDL2 (Vídeo, Renderizador e Áudio)
+### 2.1 Variáveis SDL3 (Vídeo, Renderizador e Áudio)
 
 | Variável | Valores Suportados | Descrição |
 |---|---|---|
-| `SDL_VIDEODRIVER` | `windows`, `x11`, `wayland`, `dummy` | Define o driver de subsistema de vídeo da SDL2. Utilize `dummy` para execução headless (CI/testes automatizados sem servidor gráfico). |
-| `SDL_RENDER_DRIVER` | `direct3d11`, `direct3d12`, `opengl`, `opengles2`, `software` | Força a API gráfica do backend de renderização da SDL2. No Windows nativo, `direct3d11` e `opengl` oferecem a melhor latência e estabilidade. |
+| `SDL_VIDEODRIVER` | `windows`, `x11`, `wayland`, `dummy` | Define o driver de subsistema de vídeo da SDL3. Utilize `dummy` para execução headless (CI/testes automatizados sem servidor gráfico; `--video-backend auto` cai para `software`). |
+| `GENESIS_VIDEO_BACKEND` | `auto`, `d3d12`, `vulkan`, `metal`, `opengl`, `software` | Sobrescreve `[video] backend` via ambiente (`--video-backend` vence). |
+| `SDL_RENDER_DRIVER` | `gpu`, `opengl`, `software` | Seleção manual de renderizador SDL3 (prefira `--video-backend`). |
 | `SDL_AUDIODRIVER` | `wasapi`, `directsound`, `alsa`, `pulseaudio`, `dummy` | Seleciona o driver de áudio host. No Windows moderno, `wasapi` fornece a menor latência de buffer; `dummy` silencia o áudio e elimina bloqueios de dispositivo em testes. |
 
 ### 2.2 Variáveis do Runtime Base (*GenesisRecomp*)
@@ -44,6 +45,11 @@ As variáveis de ambiente permitem configurar drivers de baixo nível da bibliot
 | `GENESIS_INTERNAL_SCALE` | `1` a `64` | Multiplicador de escala de densidade interna de renderização de GPU. |
 | `GENESIS_WIDESCREEN` | `1` ou `0` | Habilita viewport widescreen nativo estendido do VDP legado. |
 | `GENESIS_WIDESCREEN_COLUMNS` | `<inteiro>` | Número de colunas de 8 pixels adicionadas nas bordas no modo widescreen VDP. |
+| `GENESIS_PRESENTATION_RATE` | `<0 \| 120 \| 144 \| -1>` | Taxa alvo da suavização de movimento (`presentation_rate`): `0` = nativo 60 Hz; `120` / `144` = Hz fixo; `-1` = automático pelo monitor (sobrescreve `[video] presentation_rate`). |
+| `GENESIS_PRESENT_TRACE` | `<arquivo.csv>` | Registra em CSV cada subquadro apresentado (`guest_tick,present,phase,interpolated,counter,hash`). |
+| `GENESIS_PRESENT_SNAP` / `GENESIS_PRESENT_SNAP_FRAME` | `<arquivo.png>` / `<n>` | Salva um snapshot PNG do subquadro interpolado `n` (padrão `0`). |
+| `GENESIS_NO_SETTINGS` | `1` ou `0` | Ignora `settings.ini` na inicialização (útil para testes determinísticos). |
+| `GENESIS_NO_LIVE_INPUT` | `1` ou `0` | Desativa leitura de teclado/gamepad ao vivo sobre `--input-script`. |
 
 ### 2.3 Variáveis Específicas de Eternal Champions (*EC*)
 
@@ -62,15 +68,17 @@ As variáveis de ambiente permitem configurar drivers de baixo nível da bibliot
 | `EC_AUDIO_PROFILES_DIR` | `<diretório>` | Diretório contendo os perfis TOML de instrumentos e parâmetros por canal (padrão: `assets/audio_remaster/profiles`). |
 | `EC_NEURAL_BPLUS` | `1` ou `0` | Ativa o pipeline de upscale neural de baixa latência B+. |
 | `EC_BPLUS_MODEL` | `<caminho.bin>` | Caminho do arquivo de pesos binários do modelo neural B+. |
-| `EC_BPLUS_BACKEND` | `auto`, `cuda`, `gl` | Seleciona o backend de inferência neural: `gl` (OpenGL Compute Shader), `cuda` (CUDA/TensorRT via ONNX Runtime) ou `auto`. |
+| `EC_BPLUS_BACKEND` | `auto`, `gpu`, `cuda` | Seleciona o backend de inferência neural: `gpu` (`SDL_gpu` Compute em DXIL/SPIR-V/Metal), `cuda` (CUDA via ONNX Runtime) ou `auto` (`gl` é aceito como alias depreciado para `gpu`). |
 | `EC_BPLUS_BUDGET_MS` | `<float>` | Orçamento máximo de tempo em milissegundos por quadro alocado para inferência neural. |
 | `EC_BPLUS_INTENSITY` | `0.0` a `1.0` | Intensidade da interpolação entre o quadro original em baixa resolução e o quadro aprimorado pelo B+. |
 | `EC_BPLUS_DEDITHER` | `off`, `cbod`, `both` | Modo de filtro de desdither pré-inferência (Cross-Bilateral Optimization Dither). |
-| `EC_SHADER_PRESET` | `<nome \| caminho.glslp \| off>` | Preset de shader RetroArch (`.glslp`) aplicado no fim da apresentação GPU. Vence `settings.ini`; a flag `--shader-preset` vence o env. Ver seção 3.3.1. |
+| `EC_SHADER_PRESET` | `<nome \| caminho.slangp \| off>` | Preset de shader RetroArch (`.slangp`) aplicado no fim da apresentação `SDL_gpu`. Vence `settings.ini`; a flag `--shader-preset` vence o env. Ver seção 3.3.1. |
 | `EC_SHADER_PARAMS` | `A=1,B=2` | Sobrescreve `#pragma parameter` do preset (a CLI `--shader-param` vence). |
 | `EC_SHADER_CAPTURE` / `EC_SHADER_CAPTURE_AT` | `<arquivo.png>` / `<n>` | Grava a saída final da cadeia de shaders no frame `n` (padrão 1), para depuração. |
 | `EC_BPLUS_CAPTURE` / `EC_BPLUS_CAPTURE_AT` / `EC_BPLUS_CAPTURE_IN` | `<saida.png>` / `<n>` / `<entrada.png>` | Grava a saída 4x do B+ no frame `n` (padrão 1); `EC_BPLUS_CAPTURE_IN` grava também a entrada nativa. Usado pela pré-visualização e pelo extrator de arte do launcher. |
 | `EC_SHADER_VIEWPORT` | `<L>x<A>` (ex.: `3840x2160`) | Diagnóstico/benchmark: simula um monitor de `L`x`A` pixels para o cálculo do tamanho `viewport` da cadeia de shaders (o SDL redimensiona o resultado para a janela real). |
+| `EC_INTERP_STATS` | `1` ou `0` | Imprime no encerramento as estatísticas de captura VDP e hits/cortes da interpolação de subquadros (`[EC_INTERP]`). |
+| `EC_HUD_NAMES` | `1` ou `0` | Exibe os nomes de P1 e P2 abaixo das barras de energia durante as lutas (padrão `0`). |
 
 ---
 
@@ -88,46 +96,47 @@ A precedência de configuração segue rigorosamente a regra: **Flags de Linha d
 
 | Flag | Argumentos | Descrição |
 |---|---|---|
+| `--video-backend` | `<auto \| d3d12 \| vulkan \| metal \| opengl \| software>` | Seleciona o driver gráfico do renderer `SDL_gpu` (`d3d12` / `vulkan` / `metal`) ou fallback (`opengl` legado para Modo B, `software`). Env: `GENESIS_VIDEO_BACKEND`; `settings.ini`: `[video] backend`. |
 | `--widescreen` | `<off \| fit \| stage \| W:H>` | Configura a apresentação widescreen. Ex.: `--widescreen 16:9`, `--widescreen 21:9`, `--widescreen 32:9`, `--widescreen fit` (adaptativo à janela) ou `--widescreen off` (proporção clássica 4:3). |
 | `--interlace-display` | `<tv \| raw>` | Como o runner mostra quadros entrelaçados do VDP. `tv` (padrão; aliases `original`, `squash`) comprime os campos como numa TV, mantendo a altura original; `raw` (aliases `full`, `expanded`) mostra o quadro expandido completo. Qualquer outro valor imprime `unknown interlace_display=... (use tv\|raw)` e usa `tv`. |
 | `--pacing` | `<fiber \| accurate>` | Modo de cadência do host (o runner só aceita estes dois; outro valor imprime `[pacing] unknown mode ... using compiled default`). `fiber` (FIBER_FULL): a fibra do jogo roda até o VBlank a cada quadro do host em velocidade total (quadros pesados podem disparar o VBlank mais de uma vez); `accurate` (CYCLE_ACCURATE, padrão compilado): a fibra é limitada ao orçamento de ciclos de um quadro NTSC (127.856), com exatamente um VBlank por quadro do host. |
 | `--target-fps` | `<float>` | Força uma taxa de quadros alvo arbitrária (ex.: `--target-fps 59.94` ou `--target-fps 120.0`). |
+| `--presentation-rate` | `<0 \| 120 \| 144 \| -1>` | Configura a taxa de apresentação/suavização de movimento em Hz (`0` desliga, `-1` acompanha o monitor; adiciona +1 tick de latência visual quando ativo). Env: `GENESIS_PRESENTATION_RATE`; `settings.ini`: `[video] presentation_rate`. |
 
 ### 3.3 Upscale Neural B+ e Modo C (Substituição HD)
 
 | Flag | Argumentos | Descrição |
 |---|---|---|
 | `--neural-bplus` | Nenhum | Ativa o processamento de upscale neural B+ nos planos de fundo e sprites. |
-| `--bplus-model` | `<caminho.bin>` | Especifica o arquivo de modelo neural binário compilado (ex.: `assets/models/ec_bplus_v3_fast_weights.bin`, `ec_bplus_v3_hq_weights.bin`, `ec_bplus_v3_hq_janai_weights.bin`). O backend CUDA usa o ONNX irmão do mesmo modelo (`<base>_fp16.onnx` ou `<base>.onnx`); sem irmão, `auto` cai no GL. Os modelos v2/v3 foram treinados com entrada pré-dither: use `--bplus-dedither both`. |
-| `--bplus-backend` | `<auto \| cuda \| gl>` | Força o backend de execução do modelo: `gl` (OpenGL Compute Shaders portável) ou `cuda` (NVIDIA CUDA via DirectML/ORT). |
+| `--bplus-model` | `<caminho.bin>` | Especifica o arquivo de modelo neural binário compilado (ex.: `assets/models/ec_bplus_v3_fast_weights.bin`, `ec_bplus_v3_hq_weights.bin`, `ec_bplus_v3_hq_janai_weights.bin`). O backend CUDA usa o ONNX irmão do mesmo modelo (`<base>_fp16.onnx` ou `<base>.onnx`); sem irmão, `auto` cai no `SDL_gpu`. Os modelos v2/v3 foram treinados com entrada pré-dither: use `--bplus-dedither both`. |
+| `--bplus-backend` | `<auto \| gpu \| cuda>` | Força o backend de execução do modelo: `gpu` (`SDL_gpu` Compute DXIL/SPIR-V/Metal) ou `cuda` (NVIDIA CUDA via ORT). (`gl` é aceito como alias depreciado de `gpu`). |
 | `--bplus-budget-ms` | `<float>` | Define o limite máximo de tempo por frame em milissegundos para a inferência antes de degradar suavemente para filtragem bilinear. |
 | `--bplus-intensity` | `<float>` | Fator de mistura entre a imagem pura de baixa resolução e a inferência neural (`0.0` = sem efeito, `1.0` = 100% neural). |
 | `--bplus-dedither` | `<off \| cbod \| both>` | Ativa o algoritmo de redução de pontilhismo dither do Mega Drive antes da passagem pelo modelo neural. |
 | `--hd-manifest` | `<caminho.toml>` | Carrega o arquivo de manifesto de substituição de texturas/sprites vetoriais em alta definição (Modo C). |
 | `--hd-mode` | `<off \| planes \| all>` | Granularidade do Modo C: `planes` usa só planos/céus HD 4× (sprites ficam no B+/nativo, sem colcha de retalhos); `all` (padrão) planos + sprites HD; `off` desliga o Modo C. Env: `EC_HD_MODE`. O `pipeline/manifest.json` usa os planos pre-dither + AnimeSharp (`assets/hd/planes_v3/`); os planos Flux antigos ficam em `assets/hd/planes/` (campo `hd_file_flux`): use `--hd-manifest pipeline/manifest_flux.json` ou `tools/pipeline/regen_planes.py --restore-flux`. Ver `docs/modo_c_planos.md`. |
 
-### 3.3.1 Shaders (RetroArch `.glslp`)
+### 3.3.1 Shaders (RetroArch `.slangp`)
 
 | Flag | Argumento | Descrição |
 |---|---|---|
-| `--shader-preset` | `<off \| nome \| caminho.glslp>` | Ativa uma cadeia multi-pass de shaders no formato **GLSL legado do libretro** (`.glslp` + `.glsl`; não é slang). `off` desliga. Caminho existente é usado direto; senão `nome` é procurado em `assets/shaders/presets/<nome>.glslp` (e `assets/shaders/libretro/`), também relativo ao exe e a `../../`. Env: `EC_SHADER_PRESET`; `settings.ini`: `[ec.video] shader_preset`. |
+| `--shader-preset` | `<off \| nome \| caminho.slangp>` | Ativa uma cadeia multi-pass de shaders **RetroArch Slang** (`.slangp` + `.slang`), pré-compilados em DXIL/SPIR-V/MSL para `SDL_gpu`. `off` desliga. Caminho existente é usado direto; senão `nome` é procurado em `assets/shaders/presets/<nome>.slangp` (e `assets/shaders/libretro-slang/`), também relativo ao exe e a `../../`. Env: `EC_SHADER_PRESET`; `settings.ini`: `[ec.video] shader_preset`. Presets `.glslp` legados não são mais suportados. |
 | `--shader-param` | `<NOME=valor>` | Sobrescreve um `#pragma parameter` do preset (repetível; acumula). Env: `EC_SHADER_PARAMS` (`A=1,B=2`); `settings.ini`: `[ec.video] shader_params`. |
 
 **Precedência:** CLI > env > `settings.ini` > nenhum (vale para o preset e, por parâmetro, para os valores). Parâmetros: default do `#pragma` < linhas `NOME = valor` do preset < `settings.ini` < env < CLI.
 
 ```powershell
 .\build\EternalChampionsRecomp.exe --no-launcher --shader-preset lite-superxbr
-.\build\EternalChampionsRecomp.exe --no-launcher --shader-preset C:/RetroArch/shaders/shaders_glsl/xbr/super-xbr-6p.glslp
 # Combinado com B+ (o shader enxerga a saída 4x do B+ como Source e o frame nativo como Original)
-.\build\EternalChampionsRecomp.exe --no-launcher --bplus-model assets/models/ec_bplus_v3_fast_weights.bin --bplus-dedither both --shader-preset fsr/fsr
+.\build\EternalChampionsRecomp.exe --no-launcher --bplus-model assets/models/ec_bplus_v3_fast_weights.bin --bplus-dedither both --shader-preset remaster-hq
 ```
 
-- É um extra **host-only** (só lê o frame já renderizado; não altera o estado do jogo). Preset ativo força o renderer SDL `opengl`; sem GL (ex.: `SDL_RENDER_DRIVER=software`) a cadeia se desativa com uma linha de log e a imagem sai sem shader. Erro de compilação/link também desativa a cadeia inteira (log com o arquivo e o info log).
-- Suportado: `shaders`, `shaderN`, `filter_linearN`, `scale_typeN`/`_x`/`_y` (`source|viewport|absolute`), `scaleN`/`_x`/`_y`, `float_framebufferN`, `srgb_framebufferN`, `wrap_modeN`, `mipmap_inputN`, `frame_count_modN`, `aliasN`, `textures` + `NOME`, `NOME_linear`, `NOME_wrap_mode`, `NOME_mipmap` (LUT PNG), e `NOME = valor` como override de parâmetro. Uniforms: `Texture`, `TextureSize`, `InputSize`, `OutputSize`, `FrameCount`, `FrameDirection`, `MVPMatrix`, `Orig*`, `PassPrevK*`, `PassK*` (1-based: `Pass1` = saída do `shader0`), `<alias>*`, LUTs, parâmetros. `#include "x"` é expandido.
-- Não suportado: `#reference` (avisa e ignora), `feedback_pass` (ignorado), histórico real (`Prev*Texture` é aproximado pelo frame atual, com aviso), slang (`.slangp`), geração de mipmap por LUT além de `NOME_mipmap`.
-- O tamanho `viewport` é o retângulo real (pixels) onde o runner desenha o canvas lógico (respeita `integer_scale`). O último passe grava numa textura-alvo SDL desse tamanho (ou do `scale` do preset).
-- Extensões opcionais no `.glslp` (ignoradas pelo RetroArch): `ec_bplus = <weights.bin>` (relativo ao preset; ou `on`), `ec_bplus_dedither = off|cbod|both`, `ec_bplus_intensity = <float>`. Ativam o B+ somente se o usuário não o configurou por CLI/env (CLI/env vencem). `ec_bplus` aceita `on`/`1`/`true` (modelo padrão), `off`/`0`/`false`/`no`/`none`/`disabled`/vazio (desligado) ou um caminho (relativo ao `.glslp`, depois como dado); caminho inexistente gera aviso e deixa o B+ do preset desligado (não cai no modelo v1). O modelo vindo do preset conta como modelo explícito (o `.onnx` irmão do backend CUDA é derivado dele). O B+ ligado pelo preset continua ligado mesmo se a cadeia de shaders falhar em runtime (só os shaders são desativados).
-- Métricas ao sair: `[SHADER] preset=<nome> passes=N frames=… p50_ms=… p99_ms=…` (GL_TIME_ELAPSED) e uma linha por passe. `EC_SHADER_CAPTURE=<png>` + `EC_SHADER_CAPTURE_AT=<n>` gravam o frame `n`.
+- É um extra **host-only** (só lê o frame já renderizado; não altera o estado do jogo). Requer renderer `SDL_gpu` (`auto`/`d3d12`/`vulkan`/`metal`); em `software`/`opengl` a cadeia se desativa limpo e a imagem sai sem shader.
+- Suportado: `shaders`, `shaderN`, `filter_linearN`, `scale_typeN`/`_x`/`_y` (`source|viewport|absolute`), `scaleN`/`_x`/`_y`, `float_framebufferN`, `srgb_framebufferN`, `wrap_modeN`, `mipmap_inputN`, `frame_count_modN`, `aliasN`, `textures` + `NOME`, `NOME_linear`, `NOME_wrap_mode`, `NOME_mipmap` (LUT PNG), e `NOME = valor` como override de parâmetro.
+- Não suportado: `#reference` (avisa e ignora), `feedback_pass` (ignorado), histórico real (`Prev*` é aproximado pelo frame atual), presets `.glslp` legados.
+- O tamanho `viewport` é o retângulo real (pixels) onde o runner desenha o canvas lógico (respeita `integer_scale`). O último passe grava numa textura `SDL_gpu` desse tamanho (ou do `scale` do preset).
+- Extensões opcionais no `.slangp` (ignoradas pelo RetroArch): `ec_bplus = <weights.bin>` (relativo ao preset; ou `on`), `ec_bplus_dedither = off|cbod|both`, `ec_bplus_intensity = <float>`. Ativam o B+ somente se o usuário não o configurou por CLI/env (CLI/env vencem). `ec_bplus` aceita `on`/`1`/`true` (modelo padrão), `off`/`0`/`false`/`no`/`none`/`disabled`/vazio (desligado) ou um caminho (relativo ao `.slangp`, depois como dado); caminho inexistente gera aviso e deixa o B+ do preset desligado. O B+ ligado pelo preset continua ligado mesmo se a cadeia de shaders falhar em runtime (só os shaders são desativados).
+- Métricas ao sair: `[SHADER] SDL_gpu preset=<nome> passes=N frames=…`. `EC_SHADER_CAPTURE=<png>` + `EC_SHADER_CAPTURE_AT=<n>` gravam o frame `n`.
 
 ### 3.4 Áudio e Remasterização em Tempo Real
 
@@ -152,6 +161,7 @@ A precedência de configuração segue rigorosamente a regra: **Flags de Linha d
 | Flag | Argumentos | Descrição |
 |---|---|---|
 | `--unlock-boss` | Nenhum | Desbloqueia o *Eternal Champion* para seleção no modo de torneio e versus. |
+| `--hud-names` / `--no-hud-names` | Nenhum | Liga (`1`) ou desliga (`0`, padrão) a exibição dos nomes dos lutadores abaixo das barras de energia (vence `EC_HUD_NAMES` e `settings.ini`). |
 | `--turbo` | Nenhum | Roda na velocidade máxima possível do processador, desativando a espera de sincronização e o áudio SDL. |
 | `--load-slot` | `<N>` (1..9) | Após o boot carrega `native_save_N.bin` (ao lado do executável), com o mesmo staging de F1..F9, aplicado no ponto seguro pós-frame. Slot inexistente: aviso e o jogo segue normalmente. |
 | `--launcher` | Nenhum | Força a exibição do Launcher gráfico antes do início da partida. |
@@ -161,6 +171,8 @@ A precedência de configuração segue rigorosamente a regra: **Flags de Linha d
 | `--measure-runtime` | `<inteiro>` | Mede o tempo de execução real de N quadros com pipeline completo (vídeo + áudio). |
 | `--runtime-uncapped` | Nenhum | Usado junto com `--measure-runtime` para manter todas as rotinas ativas sem limitação de 60 FPS. |
 | `--input-script` | `<caminho.input>` | Executa um roteiro de inputs gravados para regressão determinística e testes automáticos. |
+| `--no-settings` | Nenhum | Não carrega `settings.ini` do diretório do executável. Env: `GENESIS_NO_SETTINGS`. |
+| `--no-live-input` | Nenhum | Impede que teclado ou gamepad conectado alterem `--input-script`. Env: `GENESIS_NO_LIVE_INPUT`. |
 | `--fresh-evidence` | Nenhum | Inicia arquivos de evidências de despacho de memória e rotinas vazios na sessão atual. |
 | `--framelog` | `<caminho.log>` | Grava um arquivo de log contendo os microssegundos gastos em cada quadro. |
 | `--port` | `<inteiro>` | Define a porta TCP de escuta do servidor embutido de depuração e inspeção de memória. |
@@ -197,6 +209,7 @@ presentation_rate = 0
 - **`linear_filter`**:
   - `0`: Interpolação *Nearest Neighbor* (pixels perfeitamente nítidos, estilo retro pixel art).
   - `1`: Interpolação Bilinear (suavização linear entre pixels).
+- **`presentation_rate`**: Taxa de apresentação/suavização de movimento em Hz (`0` = nativo 60 Hz sem atraso; `120` ou `144` = interpolação de câmera, planos, line-scroll e sprites em alta taxa; `-1` = automático pela taxa do monitor). Quando diferente de `0`, adiciona +1 tick (~16,6 ms) de latência visual para interpolar entre ticks consecutivos e é desativado automaticamente em turbo (`F2`/benchmark) ou netplay.
 - **`internal_scale`**: Fator de resolução interna de GPU para texturas e assets HD (padrão `1`, suporta até `64`).
 - **`integer_scale`**:
   - `1`: Força a renderização em múltiplos inteiros de pixel, evitando distorções irregulares em monitores modernos.
@@ -276,9 +289,10 @@ dsp_reverb = 0.35
 [ec.video]
 shader_preset = remaster-crisp
 shader_params = hardScan=-10,maskDark=0.4
+hud_names = 1          ; 1 = exibe nomes de P1/P2 abaixo das barras de energia (= --hud-names)
 ```
 
-Equivalem a `--shader-preset` / `--shader-param` (aspas externas e comentário final ` ;`/` #` são removidos); a CLI e as variáveis `EC_SHADER_PRESET` / `EC_SHADER_PARAMS` têm precedência.
+Equivalem a `--shader-preset` / `--shader-param` / `--hud-names` (aspas externas e comentário final ` ;`/` #` são removidos); a CLI e as variáveis `EC_SHADER_PRESET` / `EC_SHADER_PARAMS` / `EC_HUD_NAMES` têm precedência.
 
 ### 4.4.2 Seções `[ec.bplus]`, `[ec.hd]` e `[ec.game]`
 
@@ -286,7 +300,7 @@ Equivalem a `--shader-preset` / `--shader-param` (aspas externas e comentário f
 [ec.bplus]
 enabled = 1            ; liga o aprimoramento neural B+ (= --neural-bplus)
 model = v3_fast        ; v3_fast | v3_hq | v3_hq_janai | v2 | v1 | caminho do *_weights.bin
-backend = auto         ; auto | cuda | gl
+backend = auto         ; auto | gpu | cuda (gl aceito como alias depreciado de gpu)
 dedither = both        ; off | cbod | both (v2/v3 exigem both)
 intensity = 1.0        ; 0..4
 budget_ms = 0          ; >= 0 (0 = sem limite)
@@ -429,7 +443,7 @@ Ideal para jogar em telas 1080p/4K modernas, com proporção 16:9 perfeita, inst
 Aproveitamento total da largura de monitores ultrawide (2560×1080 ou 3440×1440), com remoção de dither quadriculado e upscale com redes neurais:
 
 ```powershell
-.\build\EternalChampionsRecomp.exe --widescreen 21:9 --neural-bplus --bplus-backend gl --bplus-dedither cbod --bplus-intensity 0.85 --no-launcher
+.\build\EternalChampionsRecomp.exe --widescreen 21:9 --neural-bplus --bplus-backend gpu --bplus-dedither cbod --bplus-intensity 0.85 --no-launcher
 ```
 
 ### Cenário 3: Purismo Retro (4:3 Clássico com Filtro de Hardware e Áudio FM Original)

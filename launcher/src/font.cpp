@@ -345,8 +345,9 @@ float draw_text(Render& r, const Font& f, float x, float y, const std::string& u
     x = std::floor(x); y = std::floor(y);
 
     SDL_Texture* tex = f.texture();
-    int tw = 0, th = 0;
-    SDL_QueryTexture(tex, nullptr, nullptr, &tw, &th);
+    float twf = 0.0f, thf = 0.0f;
+    SDL_GetTextureSize(tex, &twf, &thf);
+    int tw = (int)twf, th = (int)thf;
     const float lh = f.line_height() * sc;
 
     auto pass = [&](float ox, float oy, Color top, Color bot) {

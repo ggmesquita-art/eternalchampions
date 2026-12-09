@@ -2,11 +2,11 @@
 #define EC_SHADER_CHAIN_H
 
 /*
- * ec_shader_chain — cadeia de shaders multi-pass compativel com presets RetroArch
- * .glslp + .glsl (GLSL legado do libretro). Extra host-only: so le o frame ja
- * renderizado, nunca toca no estado do jogo.
+ * ec_shader_chain — cadeia de shaders multi-pass SDL_gpu compativel com presets
+ * RetroArch (.slangp + .slang). Extra host-only: so le o frame ja renderizado,
+ * nunca toca no estado do jogo.
  *
- * Configuracao (texto apenas, sem GL):  CLI > env > settings.ini > nenhum.
+ * Configuracao (texto apenas): CLI > env > settings.ini > nenhum.
  */
 
 #include <stdint.h>

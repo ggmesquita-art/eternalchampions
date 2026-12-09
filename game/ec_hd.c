@@ -1,6 +1,6 @@
 /*
- * ec_hd.c — Mode C (--hd-manifest) runtime asset loader & 4x OpenGL compositor
- * for Eternal Champions.
+ * ec_hd.c — Mode C (--hd-manifest) runtime asset loader & 4x SDL_gpu compositor
+ * for Eternal Champions (Direct3D 12 / Vulkan / Metal).
  *
  * Host-presentation only: reads live VDP VRAM/CRAM/SAT read-only, never alters
  * guest WRAM, VDP state, snapshots, or M3 determinism.
@@ -21,6 +21,7 @@
  */
 
 #include "ec_hd.h"
+#include "ec_hud_names.h"
 #include "genesis_dac.h"
 #include "genesis_runtime.h"
 
@@ -32,12 +33,12 @@
 #include <string.h>
 
 #if !defined(__EMSCRIPTEN__) && !defined(__ANDROID__)
-#include <SDL2/SDL.h>
-#include <SDL2/SDL_opengl.h>
-#define EC_HD_HAS_GL 1
+#include <SDL3/SDL.h>
+#include "hd_gpu_shaders.h"
+#define EC_HD_HAS_SDL_GPU 1
 #else
-#include <SDL2/SDL.h>
-#define EC_HD_HAS_GL 0
+#include <SDL3/SDL.h>
+#define EC_HD_HAS_SDL_GPU 0
 #endif
 
 #define EC_HD_SCALE        4
@@ -151,10 +152,10 @@ typedef struct {
     int      tried_load;
     int      loaded;
     uint16_t ref_pal_rgb9[16]; /* bit15=used, bits0..8 = (b3<<6)|(g3<<3)|r3 */
-    uint8_t *hd_rgba;          /* temporary until GL upload, then freed */
+    uint8_t *hd_rgba;          /* temporary until GPU upload, then freed */
     int      hd_w, hd_h;
-#if EC_HD_HAS_GL
-    GLuint   gl_tex;
+#if EC_HD_HAS_SDL_GPU
+    SDL_GPUTexture *gpu_tex;
 #endif
 } EcHdSpriteAsset;
 
@@ -169,10 +170,10 @@ typedef struct {
     int      loaded;
     uint64_t tile_hash[32][64]; /* quantized 9-bit RGB FNV-1a hash per 8x8 tile */
     uint8_t  tile_opaque[32][64];
-    uint8_t *hd_rgba;           /* freed after GL upload */
+    uint8_t *hd_rgba;           /* freed after GPU upload */
     int      hd_w, hd_h;
-#if EC_HD_HAS_GL
-    GLuint   gl_tex;
+#if EC_HD_HAS_SDL_GPU
+    SDL_GPUTexture *gpu_tex;
 #endif
 } EcHdPlaneAsset;
 
@@ -1322,466 +1323,9 @@ static void evaluate_4x3_frame(const GVDP *v, uint16_t state_id, int width, int 
     }
 }
 
-/* ---- OpenGL 3.3+ 4x Mode C compositor ------------------------------------ */
+/* ---- SDL_gpu 4x Mode C compositor (D3D12 / Vulkan / Metal) ----------------- */
 
-#if EC_HD_HAS_GL
-
-#define HD_GL_API(X) \
-    X(GLenum, GetError, (void)) \
-    X(void, GetIntegerv, (GLenum, GLint*)) \
-    X(void, GetBooleanv, (GLenum, GLboolean*)) \
-    X(GLboolean, IsEnabled, (GLenum)) \
-    X(void, Enable, (GLenum)) \
-    X(void, Disable, (GLenum)) \
-    X(void, BlendFunc, (GLenum, GLenum)) \
-    X(void, Viewport, (GLint, GLint, GLsizei, GLsizei)) \
-    X(void, Scissor, (GLint, GLint, GLsizei, GLsizei)) \
-    X(void, ColorMask, (GLboolean, GLboolean, GLboolean, GLboolean)) \
-    X(void, PixelStorei, (GLenum, GLint)) \
-    X(void, ActiveTexture, (GLenum)) \
-    X(void, GenTextures, (GLsizei, GLuint*)) \
-    X(void, DeleteTextures, (GLsizei, const GLuint*)) \
-    X(void, BindTexture, (GLenum, GLuint)) \
-    X(void, TexParameteri, (GLenum, GLenum, GLint)) \
-    X(void, TexImage2D, (GLenum, GLint, GLint, GLsizei, GLsizei, GLint, GLenum, GLenum, const void*)) \
-    X(void, TexSubImage2D, (GLenum, GLint, GLint, GLint, GLsizei, GLsizei, GLenum, GLenum, const void*)) \
-    X(GLuint, CreateShader, (GLenum)) \
-    X(void, ShaderSource, (GLuint, GLsizei, const GLchar* const*, const GLint*)) \
-    X(void, CompileShader, (GLuint)) \
-    X(void, GetShaderiv, (GLuint, GLenum, GLint*)) \
-    X(void, GetShaderInfoLog, (GLuint, GLsizei, GLsizei*, GLchar*)) \
-    X(void, DeleteShader, (GLuint)) \
-    X(GLuint, CreateProgram, (void)) \
-    X(void, AttachShader, (GLuint, GLuint)) \
-    X(void, LinkProgram, (GLuint)) \
-    X(void, BindFragDataLocation, (GLuint, GLuint, const GLchar*)) \
-    X(void, GetProgramiv, (GLuint, GLenum, GLint*)) \
-    X(void, GetProgramInfoLog, (GLuint, GLsizei, GLsizei*, GLchar*)) \
-    X(void, UseProgram, (GLuint)) \
-    X(void, DeleteProgram, (GLuint)) \
-    X(GLint, GetUniformLocation, (GLuint, const GLchar*)) \
-    X(void, Uniform1i, (GLint, GLint)) \
-    X(void, Uniform2f, (GLint, GLfloat, GLfloat)) \
-    X(void, Uniform2i, (GLint, GLint, GLint)) \
-    X(void, Uniform4f, (GLint, GLfloat, GLfloat, GLfloat, GLfloat)) \
-    X(void, GenVertexArrays, (GLsizei, GLuint*)) \
-    X(void, DeleteVertexArrays, (GLsizei, const GLuint*)) \
-    X(void, BindVertexArray, (GLuint)) \
-    X(void, BindBuffer, (GLenum, GLuint)) \
-    X(void, DrawArrays, (GLenum, GLint, GLsizei))
-
-typedef struct {
-#define HD_DECL(ret, name, args) ret (APIENTRY *name) args;
-    HD_GL_API(HD_DECL)
-#undef HD_DECL
-} EcHdGlFn;
-
-typedef struct {
-    SDL_Renderer *renderer;
-    SDL_GLContext context;
-    SDL_Texture  *output;
-    EcHdGlFn      gl;
-    GLuint        vao;
-    GLuint        plane_prog;
-    GLuint        spr_prog;
-    GLuint        tex_map;
-    GLuint        tex_raw;
-    GLuint        tex_dummy;
-    int           in_w, in_h, out_w, out_h;
-    int           failed;
-
-    GLint pl_u_base, pl_u_map, pl_u_plane_b, pl_u_plane_a;
-    GLint pl_u_base_4x, pl_u_base_uv, pl_u_out_size;
-
-    GLint sp_u_rect, sp_u_out_size, sp_u_spr_size, sp_u_hflip;
-    GLint sp_u_tex, sp_u_map, sp_u_link;
-} EcHdGpu;
-
-static EcHdGpu *s_gpu = NULL;
-static int      s_gpu_checked = 0;
-
-static const GLenum k_hd_switches[8] = {
-    GL_BLEND, GL_SCISSOR_TEST, GL_DEPTH_TEST, GL_STENCIL_TEST,
-    GL_CULL_FACE, GL_DITHER, GL_FRAMEBUFFER_SRGB, GL_RASTERIZER_DISCARD
-};
-
-static const GLenum k_hd_stores[6] = {
-    GL_UNPACK_ALIGNMENT, GL_UNPACK_ROW_LENGTH, GL_UNPACK_SKIP_PIXELS,
-    GL_UNPACK_SKIP_ROWS, GL_UNPACK_SWAP_BYTES, GL_UNPACK_LSB_FIRST
-};
-
-typedef struct {
-    GLint     program, active_tex, vao, unpack_buf;
-    GLint     blend_src, blend_dst;
-    GLint     viewport[4], scissor[4];
-    GLint     tex2d[4], unpack[6];
-    GLboolean mask[4], enabled[8];
-} EcHdGlState;
-
-static const char s_plane_vs[] =
-    "#version 330 core\n"
-    "void main() {\n"
-    "    vec2 p = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2);\n"
-    "    gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);\n"
-    "}\n";
-
-static const char s_plane_fs[] =
-    "#version 330 core\n"
-    "uniform sampler2D  u_base;\n"
-    "uniform usampler2D u_map;\n"
-    "uniform sampler2D  u_plane_b;\n"
-    "uniform sampler2D  u_plane_a;\n"
-    "uniform int   u_base_4x;\n"
-    "uniform vec2  u_base_uv;\n"
-    "uniform ivec2 u_out_size;\n"
-    "out vec4 result;\n"
-    "vec3 apply_level(vec3 c, uint lv) {\n"
-    "    if (lv == 1u) return c * 0.5;\n"
-    "    if (lv == 2u) return 0.5 + 0.5 * c;\n"
-    "    return c;\n"
-    "}\n"
-    "vec4 sample_plane(uint layer, ivec2 tc) {\n"
-    "    return (layer == 1u) ? texelFetch(u_plane_b, tc, 0) : texelFetch(u_plane_a, tc, 0);\n"
-    "}\n"
-    "void main() {\n"
-    "    ivec2 op = ivec2(gl_FragCoord.xy);\n"
-    "    vec2 uv = ((vec2(op) + 0.5) / vec2(u_out_size)) * u_base_uv;\n"
-    "    vec4 col = (u_base_4x != 0) ? texelFetch(u_base, op, 0) : texture(u_base, uv);\n"
-    "    col.a = 1.0;\n"
-    "    ivec2 np = op >> 2;\n"
-    "    ivec2 sub = op & 3;\n"
-    "    uvec4 m = texelFetch(u_map, np, 0);\n"
-    "    uint layer = m.b & 3u;\n"
-    "    uint lv    = (m.b >> 2) & 3u;\n"
-    "    if (layer == 1u || layer == 2u) {\n"
-    "        ivec2 tc = ivec2(int(m.r) * 4 + sub.x, int(m.g) * 4 + sub.y);\n"
-    "        vec4 hd = sample_plane(layer, tc);\n"
-    "        vec3 rgb = apply_level(hd.rgb, lv);\n"
-    "        float a = hd.a;\n"
-    "        /* De-dither de pseudo-transparencia (G3): plano em xadrez opaco/transparente\n"
-    "         * (A sobre B, ou B sobre o backdrop) faz o vencedor VDP alternar a cada pixel\n"
-    "         * nativo. Se >= 3 dos 4 vizinhos sao de outra camada (xadrez):\n"
-    "         *   - vizinho do outro plano HD -> mistura 50/50 com o HD dele, amostrado no\n"
-    "         *     texel REAL do vizinho (opaco; na posicao do centro o outro plano e\n"
-    "         *     transparente justamente por causa do xadrez);\n"
-    "         *   - senao (backdrop/tile sem HD) -> mantem a base B+, ja de-ditherizada. */\n"
-    "        uint lr = texelFetch(u_map, np + ivec2(1, 0), 0).b & 3u;\n"
-    "        uint ll = (np.x > 0) ? (texelFetch(u_map, np - ivec2(1, 0), 0).b & 3u) : layer;\n"
-    "        uint lu = texelFetch(u_map, np + ivec2(0, 1), 0).b & 3u;\n"
-    "        uint ld = (np.y > 0) ? (texelFetch(u_map, np - ivec2(0, 1), 0).b & 3u) : layer;\n"
-    "        int ndiff = int(lr != layer) + int(ll != layer) + int(lu != layer) + int(ld != layer);\n"
-    "        if (ndiff >= 3) {\n"
-    "            uint other = 3u - layer;\n"
-    "            ivec2 d = (lr == other) ? ivec2(1, 0) : (ll == other) ? ivec2(-1, 0)\n"
-    "                    : (lu == other) ? ivec2(0, 1) : (ld == other) ? ivec2(0, -1) : ivec2(0);\n"
-    "            if (d != ivec2(0)) {\n"
-    "                uvec4 mh = texelFetch(u_map, np + d, 0);\n"
-    "                ivec2 tc2 = ivec2(int(mh.r) * 4 + sub.x, int(mh.g) * 4 + sub.y);\n"
-    "                vec4 hd2 = sample_plane(other, tc2);\n"
-    "                vec3 rgb2 = apply_level(hd2.rgb, (mh.b >> 2) & 3u);\n"
-    "                rgb = (a > 0.01 && hd2.a > 0.01) ? 0.5 * (rgb + rgb2) : (a > 0.01 ? rgb : rgb2);\n"
-    "                a = max(a, hd2.a);\n"
-    "            } else {\n"
-    "                a = 0.0;\n"
-    "            }\n"
-    "        }\n"
-    "        if (a > 0.01)\n"
-    "            col.rgb = mix(col.rgb, rgb, a);\n"
-    "    }\n"
-    "    result = col;\n"
-    "}\n";
-
-static const char s_spr_vs[] =
-    "#version 330 core\n"
-    "uniform vec4  u_rect;\n"
-    "uniform vec2  u_out_size;\n"
-    "uniform ivec2 u_spr_size;\n"
-    "uniform int   u_hflip;\n"
-    "out vec2 v_px;\n"
-    "void main() {\n"
-    "    const vec2 k[4] = vec2[4](vec2(0,0), vec2(1,0), vec2(0,1), vec2(1,1));\n"
-    "    vec2 c = k[gl_VertexID];\n"
-    "    vec2 pos = u_rect.xy + c * u_rect.zw;\n"
-    "    vec2 ndc = (pos / u_out_size) * 2.0 - 1.0;\n"
-    "    gl_Position = vec4(ndc, 0.0, 1.0);\n"
-    "    vec2 uv = vec2(u_hflip != 0 ? (1.0 - c.x) : c.x, c.y);\n"
-    "    v_px = uv * vec2(u_spr_size);\n"
-    "}\n";
-
-static const char s_spr_fs[] =
-    "#version 330 core\n"
-    "uniform sampler2D  u_tex;\n"
-    "uniform usampler2D u_map;\n"
-    "uniform ivec2      u_spr_size;\n"
-    "uniform int        u_link;\n"
-    "in vec2 v_px;\n"
-    "out vec4 result;\n"
-    "void main() {\n"
-    "    ivec2 op = ivec2(gl_FragCoord.xy);\n"
-    "    uvec4 m = texelFetch(u_map, op >> 2, 0);\n"
-    "    uint owner = m.a & 0xFFu;\n"
-    "    if (owner != uint(u_link))\n"
-    "        discard;\n"
-    "    ivec2 sp = clamp(ivec2(floor(v_px)), ivec2(0), u_spr_size - 1);\n"
-    "    vec4 c = texelFetch(u_tex, sp, 0);\n"
-    "    if (c.a <= 0.01)\n"
-    "        discard;\n"
-    "    uint lv = (m.a >> 8) & 3u;\n"
-    "    if (lv == 1u) c.rgb *= 0.5;\n"
-    "    else if (lv == 2u) c.rgb = 0.5 + 0.5 * c.rgb;\n"
-    "    result = c;\n"
-    "}\n";
-
-static int hd_load_gl(EcHdGlFn *g)
-{
-#define HD_LOAD(ret, name, args) \
-    g->name = (ret (APIENTRY *) args)SDL_GL_GetProcAddress("gl" #name); \
-    if (!g->name) { fprintf(stderr, "[EC_HD] missing GL symbol: gl%s\n", #name); return 0; }
-    HD_GL_API(HD_LOAD)
-#undef HD_LOAD
-    return 1;
-}
-
-static void hd_state_begin(const EcHdGlFn *g, EcHdGlState *s)
-{
-    g->GetIntegerv(GL_CURRENT_PROGRAM, &s->program);
-    g->GetIntegerv(GL_ACTIVE_TEXTURE, &s->active_tex);
-    g->GetIntegerv(GL_VERTEX_ARRAY_BINDING, &s->vao);
-    g->GetIntegerv(GL_PIXEL_UNPACK_BUFFER_BINDING, &s->unpack_buf);
-    g->GetIntegerv(GL_BLEND_SRC_RGB, &s->blend_src);
-    g->GetIntegerv(GL_BLEND_DST_RGB, &s->blend_dst);
-    g->GetIntegerv(GL_VIEWPORT, s->viewport);
-    g->GetIntegerv(GL_SCISSOR_BOX, s->scissor);
-    g->GetBooleanv(GL_COLOR_WRITEMASK, s->mask);
-    for (int i = 0; i < 8; ++i) {
-        s->enabled[i] = g->IsEnabled(k_hd_switches[i]);
-        g->Disable(k_hd_switches[i]);
-    }
-    for (int i = 0; i < 6; ++i)
-        g->GetIntegerv(k_hd_stores[i], &s->unpack[i]);
-    for (int i = 0; i < 4; ++i) {
-        g->ActiveTexture(GL_TEXTURE0 + (GLenum)i);
-        g->GetIntegerv(GL_TEXTURE_BINDING_2D, &s->tex2d[i]);
-    }
-    g->BindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);
-    g->PixelStorei(GL_UNPACK_ALIGNMENT, 4);
-    for (int i = 1; i < 6; ++i)
-        g->PixelStorei(k_hd_stores[i], 0);
-    g->ColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
-}
-
-static void hd_state_end(const EcHdGlFn *g, const EcHdGlState *s)
-{
-    g->BindBuffer(GL_PIXEL_UNPACK_BUFFER, (GLuint)s->unpack_buf);
-    g->UseProgram((GLuint)s->program);
-    g->BindVertexArray((GLuint)s->vao);
-    for (int i = 0; i < 6; ++i)
-        g->PixelStorei(k_hd_stores[i], s->unpack[i]);
-    for (int i = 0; i < 4; ++i) {
-        g->ActiveTexture(GL_TEXTURE0 + (GLenum)i);
-        g->BindTexture(GL_TEXTURE_2D, (GLuint)s->tex2d[i]);
-    }
-    g->ActiveTexture((GLenum)s->active_tex);
-    g->Viewport(s->viewport[0], s->viewport[1], s->viewport[2], s->viewport[3]);
-    g->Scissor(s->scissor[0], s->scissor[1], s->scissor[2], s->scissor[3]);
-    g->ColorMask(s->mask[0], s->mask[1], s->mask[2], s->mask[3]);
-    g->BlendFunc((GLenum)s->blend_src, (GLenum)s->blend_dst);
-    for (int i = 0; i < 8; ++i) {
-        if (s->enabled[i]) g->Enable(k_hd_switches[i]);
-        else g->Disable(k_hd_switches[i]);
-    }
-}
-
-static GLuint hd_compile_sh(const EcHdGlFn *g, GLenum type, const char *src)
-{
-    GLuint sh = g->CreateShader(type);
-    if (!sh) return 0;
-    g->ShaderSource(sh, 1, &src, NULL);
-    g->CompileShader(sh);
-    GLint ok = 0;
-    g->GetShaderiv(sh, GL_COMPILE_STATUS, &ok);
-    if (!ok) {
-        char log[1024] = {0};
-        g->GetShaderInfoLog(sh, sizeof(log), NULL, log);
-        fprintf(stderr, "[EC_HD] shader compile error: %s\n", log);
-        g->DeleteShader(sh);
-        return 0;
-    }
-    return sh;
-}
-
-static GLuint hd_link_prog(const EcHdGlFn *g, const char *vs_s, const char *fs_s)
-{
-    GLuint vs = hd_compile_sh(g, GL_VERTEX_SHADER, vs_s);
-    GLuint fs = hd_compile_sh(g, GL_FRAGMENT_SHADER, fs_s);
-    GLuint p = 0;
-    if (vs && fs) {
-        p = g->CreateProgram();
-        if (p) {
-            g->AttachShader(p, vs);
-            g->AttachShader(p, fs);
-            g->BindFragDataLocation(p, 0, "result");
-            g->LinkProgram(p);
-            GLint ok = 0;
-            g->GetProgramiv(p, GL_LINK_STATUS, &ok);
-            if (!ok) {
-                char log[1024] = {0};
-                g->GetProgramInfoLog(p, sizeof(log), NULL, log);
-                fprintf(stderr, "[EC_HD] program link error: %s\n", log);
-                g->DeleteProgram(p);
-                p = 0;
-            }
-        }
-    }
-    if (vs) g->DeleteShader(vs);
-    if (fs) g->DeleteShader(fs);
-    return p;
-}
-
-static GLuint hd_upload_rgba_tex(const EcHdGlFn *g, const uint8_t *rgba, int w, int h)
-{
-    GLuint t = 0;
-    g->GenTextures(1, &t);
-    g->ActiveTexture(GL_TEXTURE3);
-    g->BindTexture(GL_TEXTURE_2D, t);
-    g->TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-    g->TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-    g->TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-    g->TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-    g->TexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
-    return t;
-}
-
-static EcHdGpu *hd_gpu_create(SDL_Renderer *renderer, SDL_Texture *activation)
-{
-    SDL_RendererInfo info = {0};
-    if (!renderer || !activation || SDL_GetRendererInfo(renderer, &info) != 0 ||
-        !info.name || strcmp(info.name, "opengl") != 0 ||
-        !(info.flags & SDL_RENDERER_TARGETTEXTURE)) {
-        fprintf(stderr, "[EC_HD] requer SDL opengl renderer com target texture\n");
-        return NULL;
-    }
-    if (SDL_GL_BindTexture(activation, NULL, NULL) != 0)
-        return NULL;
-    SDL_GL_UnbindTexture(activation);
-
-    EcHdGpu *gpu = (EcHdGpu *)calloc(1, sizeof(*gpu));
-    if (!gpu) return NULL;
-    gpu->renderer = renderer;
-    gpu->context = SDL_GL_GetCurrentContext();
-    if (!hd_load_gl(&gpu->gl)) {
-        free(gpu);
-        return NULL;
-    }
-
-    EcHdGlState st;
-    hd_state_begin(&gpu->gl, &st);
-
-    gpu->plane_prog = hd_link_prog(&gpu->gl, s_plane_vs, s_plane_fs);
-    gpu->spr_prog   = hd_link_prog(&gpu->gl, s_spr_vs, s_spr_fs);
-    if (gpu->plane_prog && gpu->spr_prog) {
-        gpu->gl.GenVertexArrays(1, &gpu->vao);
-
-        static const uint8_t k_zero[4] = {0, 0, 0, 0};
-        gpu->tex_dummy = hd_upload_rgba_tex(&gpu->gl, k_zero, 1, 1);
-
-        gpu->pl_u_base     = gpu->gl.GetUniformLocation(gpu->plane_prog, "u_base");
-        gpu->pl_u_map      = gpu->gl.GetUniformLocation(gpu->plane_prog, "u_map");
-        gpu->pl_u_plane_b  = gpu->gl.GetUniformLocation(gpu->plane_prog, "u_plane_b");
-        gpu->pl_u_plane_a  = gpu->gl.GetUniformLocation(gpu->plane_prog, "u_plane_a");
-        gpu->pl_u_base_4x  = gpu->gl.GetUniformLocation(gpu->plane_prog, "u_base_4x");
-        gpu->pl_u_base_uv  = gpu->gl.GetUniformLocation(gpu->plane_prog, "u_base_uv");
-        gpu->pl_u_out_size = gpu->gl.GetUniformLocation(gpu->plane_prog, "u_out_size");
-
-        gpu->sp_u_rect     = gpu->gl.GetUniformLocation(gpu->spr_prog, "u_rect");
-        gpu->sp_u_out_size = gpu->gl.GetUniformLocation(gpu->spr_prog, "u_out_size");
-        gpu->sp_u_spr_size = gpu->gl.GetUniformLocation(gpu->spr_prog, "u_spr_size");
-        gpu->sp_u_hflip    = gpu->gl.GetUniformLocation(gpu->spr_prog, "u_hflip");
-        gpu->sp_u_tex      = gpu->gl.GetUniformLocation(gpu->spr_prog, "u_tex");
-        gpu->sp_u_map      = gpu->gl.GetUniformLocation(gpu->spr_prog, "u_map");
-        gpu->sp_u_link     = gpu->gl.GetUniformLocation(gpu->spr_prog, "u_link");
-    }
-
-    hd_state_end(&gpu->gl, &st);
-
-    if (!gpu->plane_prog || !gpu->spr_prog) {
-        free(gpu);
-        return NULL;
-    }
-    fprintf(stderr, "[EC_HD] OpenGL Mode C 4x compositor pronto\n");
-    return gpu;
-}
-
-static int hd_gpu_ensure_size(EcHdGpu *gpu, int w, int h)
-{
-    int out_w = w * EC_HD_SCALE;
-    int out_h = h * EC_HD_SCALE;
-    if (gpu->output && gpu->in_w == w && gpu->in_h == h)
-        return 1;
-
-    SDL_Texture *next = SDL_CreateTexture(
-        gpu->renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_TARGET, out_w, out_h);
-    if (!next)
-        return 0;
-    SDL_SetTextureBlendMode(next, SDL_BLENDMODE_NONE);
-#if SDL_VERSION_ATLEAST(2, 0, 12)
-    SDL_SetTextureScaleMode(next, SDL_ScaleModeNearest);
-#endif
-    if (gpu->output)
-        SDL_DestroyTexture(gpu->output);
-    gpu->output = next;
-
-    if (gpu->tex_map) gpu->gl.DeleteTextures(1, &gpu->tex_map);
-    if (gpu->tex_raw) gpu->gl.DeleteTextures(1, &gpu->tex_raw);
-
-    gpu->gl.GenTextures(1, &gpu->tex_map);
-    gpu->gl.ActiveTexture(GL_TEXTURE1);
-    gpu->gl.BindTexture(GL_TEXTURE_2D, gpu->tex_map);
-    gpu->gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-    gpu->gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-    gpu->gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-    gpu->gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-    gpu->gl.TexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16UI, w, h, 0, GL_RGBA_INTEGER, GL_UNSIGNED_SHORT, NULL);
-
-    gpu->gl.GenTextures(1, &gpu->tex_raw);
-    gpu->gl.ActiveTexture(GL_TEXTURE0);
-    gpu->gl.BindTexture(GL_TEXTURE_2D, gpu->tex_raw);
-    gpu->gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-    gpu->gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-    gpu->gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-    gpu->gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-    gpu->gl.TexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_BGRA, GL_UNSIGNED_BYTE, NULL);
-
-    gpu->in_w = w;
-    gpu->in_h = h;
-    gpu->out_w = out_w;
-    gpu->out_h = out_h;
-    return 1;
-}
-
-static GLuint ensure_plane_gl_tex(EcHdGpu *gpu, EcHdPlaneAsset *pa)
-{
-    if (!pa || !pa->loaded)
-        return gpu->tex_dummy;
-    if (!pa->gl_tex && pa->hd_rgba) {
-        pa->gl_tex = hd_upload_rgba_tex(&gpu->gl, pa->hd_rgba, pa->hd_w, pa->hd_h);
-        free(pa->hd_rgba);
-        pa->hd_rgba = NULL;
-    }
-    return pa->gl_tex ? pa->gl_tex : gpu->tex_dummy;
-}
-
-static GLuint ensure_sprite_gl_tex(EcHdGpu *gpu, EcHdSpriteAsset *sa)
-{
-    if (!sa || !sa->loaded)
-        return 0;
-    if (!sa->gl_tex && sa->hd_rgba) {
-        sa->gl_tex = hd_upload_rgba_tex(&gpu->gl, sa->hd_rgba, sa->hd_w, sa->hd_h);
-        free(sa->hd_rgba);
-        sa->hd_rgba = NULL;
-    }
-    return sa->gl_tex;
-}
+#if EC_HD_HAS_SDL_GPU
 
 static int save_argb_png(const char *path, const uint32_t *argb, int w, int h)
 {
@@ -1820,11 +1364,465 @@ static int save_argb_png(const char *path, const uint32_t *argb, int w, int h)
     return 0;
 }
 
-static void maybe_capture_hd(EcHdGpu *gpu)
+typedef struct {
+    int32_t u_in_w;
+    int32_t u_in_h;
+    int32_t u_out_w;
+    int32_t u_out_h;
+} HdPlaneUniforms;
+
+typedef struct {
+    float   u_rect[4];
+    float   u_out_size[2];
+    int32_t u_spr_size[2];
+    int32_t u_hflip;
+    int32_t _pad0;
+    int32_t _pad1;
+    int32_t _pad2;
+} HdSprVSUniforms;
+
+typedef struct {
+    int32_t u_spr_size[2];
+    int32_t u_link;
+    int32_t _pad0;
+} HdSprFSUniforms;
+
+typedef struct {
+    SDL_Renderer           *renderer;
+    SDL_GPUDevice          *dev;
+    SDL_Texture            *output;
+    SDL_GPUTexture         *gpu_output;
+    SDL_GPUTexture         *tex_map;
+    SDL_GPUTexture         *tex_raw;
+    SDL_GPUTexture         *tex_dummy;
+    SDL_GPUSampler         *smp_nearest;
+    SDL_GPUGraphicsPipeline *pipe_plane;
+    SDL_GPUGraphicsPipeline *pipe_sprite;
+    SDL_GPUTransferBuffer  *tb_map;
+    SDL_GPUTransferBuffer  *tb_raw;
+    SDL_GPUTransferBuffer  *tb_download;
+    int                     in_w, in_h, out_w, out_h;
+    int                     failed;
+} EcHdSdlGpu;
+
+static EcHdSdlGpu *s_sdl_gpu = NULL;
+static int         s_sdl_gpu_checked = 0;
+
+static int hd_select_shader_format(
+    SDL_GPUDevice *dev, SDL_GPUShaderFormat *out_fmt, const char **out_fmt_name, const char **out_entry,
+    const unsigned char **pvs, size_t *pvs_sz, const unsigned char **pfs, size_t *pfs_sz,
+    const unsigned char **svs, size_t *svs_sz, const unsigned char **sfs, size_t *sfs_sz)
+{
+    SDL_GPUShaderFormat avail = SDL_GetGPUShaderFormats(dev);
+    if ((avail & SDL_GPU_SHADERFORMAT_DXIL) &&
+        hd_plane_vs_dxil_size > 1u && hd_plane_fs_dxil_size > 1u &&
+        hd_sprite_vs_dxil_size > 1u && hd_sprite_fs_dxil_size > 1u) {
+        *out_fmt = SDL_GPU_SHADERFORMAT_DXIL;
+        *out_fmt_name = "DXIL";
+        *out_entry = "main";
+        *pvs = hd_plane_vs_dxil;  *pvs_sz = hd_plane_vs_dxil_size;
+        *pfs = hd_plane_fs_dxil;  *pfs_sz = hd_plane_fs_dxil_size;
+        *svs = hd_sprite_vs_dxil; *svs_sz = hd_sprite_vs_dxil_size;
+        *sfs = hd_sprite_fs_dxil; *sfs_sz = hd_sprite_fs_dxil_size;
+        return 1;
+    }
+    if ((avail & SDL_GPU_SHADERFORMAT_SPIRV) &&
+        hd_plane_vs_spv_size > 1u && hd_plane_fs_spv_size > 1u &&
+        hd_sprite_vs_spv_size > 1u && hd_sprite_fs_spv_size > 1u) {
+        *out_fmt = SDL_GPU_SHADERFORMAT_SPIRV;
+        *out_fmt_name = "SPIR-V";
+        *out_entry = "main";
+        *pvs = hd_plane_vs_spv;  *pvs_sz = hd_plane_vs_spv_size;
+        *pfs = hd_plane_fs_spv;  *pfs_sz = hd_plane_fs_spv_size;
+        *svs = hd_sprite_vs_spv; *svs_sz = hd_sprite_vs_spv_size;
+        *sfs = hd_sprite_fs_spv; *sfs_sz = hd_sprite_fs_spv_size;
+        return 1;
+    }
+    if ((avail & SDL_GPU_SHADERFORMAT_MSL) &&
+        hd_plane_vs_msl_size > 1u && hd_plane_fs_msl_size > 1u &&
+        hd_sprite_vs_msl_size > 1u && hd_sprite_fs_msl_size > 1u) {
+        *out_fmt = SDL_GPU_SHADERFORMAT_MSL;
+        *out_fmt_name = "MSL";
+        *out_entry = "main0";
+        *pvs = hd_plane_vs_msl;  *pvs_sz = hd_plane_vs_msl_size;
+        *pfs = hd_plane_fs_msl;  *pfs_sz = hd_plane_fs_msl_size;
+        *svs = hd_sprite_vs_msl; *svs_sz = hd_sprite_vs_msl_size;
+        *sfs = hd_sprite_fs_msl; *sfs_sz = hd_sprite_fs_msl_size;
+        return 1;
+    }
+    fprintf(stderr, "[EC_HD] SDL_gpu sem bytecode compativel (formats=0x%x)\n", (unsigned)avail);
+    return 0;
+}
+
+static void hd_sdl_gpu_release_sized(EcHdSdlGpu *g)
+{
+    if (!g) return;
+    if (g->renderer)
+        (void)SDL_FlushRenderer(g->renderer);
+    if (g->dev)
+        (void)SDL_WaitForGPUIdle(g->dev);
+    if (g->output) {
+        SDL_DestroyTexture(g->output);
+        g->output = NULL;
+    }
+    if (g->gpu_output) {
+        SDL_ReleaseGPUTexture(g->dev, g->gpu_output);
+        g->gpu_output = NULL;
+    }
+    if (g->tex_map) {
+        SDL_ReleaseGPUTexture(g->dev, g->tex_map);
+        g->tex_map = NULL;
+    }
+    if (g->tex_raw) {
+        SDL_ReleaseGPUTexture(g->dev, g->tex_raw);
+        g->tex_raw = NULL;
+    }
+    if (g->tb_map) {
+        SDL_ReleaseGPUTransferBuffer(g->dev, g->tb_map);
+        g->tb_map = NULL;
+    }
+    if (g->tb_raw) {
+        SDL_ReleaseGPUTransferBuffer(g->dev, g->tb_raw);
+        g->tb_raw = NULL;
+    }
+    if (g->tb_download) {
+        SDL_ReleaseGPUTransferBuffer(g->dev, g->tb_download);
+        g->tb_download = NULL;
+    }
+}
+
+static EcHdSdlGpu *hd_sdl_gpu_create(SDL_Renderer *renderer)
+{
+    SDL_GPUDevice *dev = renderer ? SDL_GetGPURendererDevice(renderer) : NULL;
+    if (!dev)
+        return NULL;
+
+    SDL_GPUShaderFormat fmt = 0;
+    const char *fmt_name = NULL, *entry = NULL;
+    const unsigned char *pvs = NULL, *pfs = NULL, *svs = NULL, *sfs = NULL;
+    size_t pvs_sz = 0, pfs_sz = 0, svs_sz = 0, sfs_sz = 0;
+    if (!hd_select_shader_format(dev, &fmt, &fmt_name, &entry,
+                                 &pvs, &pvs_sz, &pfs, &pfs_sz, &svs, &svs_sz, &sfs, &sfs_sz))
+        return NULL;
+
+    if (!SDL_GPUTextureSupportsFormat(dev, SDL_GPU_TEXTUREFORMAT_R16G16B16A16_UINT,
+            SDL_GPU_TEXTURETYPE_2D, SDL_GPU_TEXTUREUSAGE_GRAPHICS_STORAGE_READ)) {
+        fprintf(stderr, "[EC_HD] SDL_gpu sem suporte a 2D R16G16B16A16_UINT graphics storage read\n");
+        return NULL;
+    }
+    if (!SDL_GPUTextureSupportsFormat(dev, SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM,
+            SDL_GPU_TEXTURETYPE_2D, SDL_GPU_TEXTUREUSAGE_SAMPLER)) {
+        fprintf(stderr, "[EC_HD] SDL_gpu sem suporte a 2D B8G8R8A8_UNORM sampler\n");
+        return NULL;
+    }
+    if (!SDL_GPUTextureSupportsFormat(dev, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM,
+            SDL_GPU_TEXTURETYPE_2D, SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER) ||
+        !SDL_GPUTextureSupportsFormat(dev, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM,
+            SDL_GPU_TEXTURETYPE_2D, SDL_GPU_TEXTUREUSAGE_GRAPHICS_STORAGE_READ)) {
+        fprintf(stderr, "[EC_HD] SDL_gpu sem suporte a 2D R8G8B8A8_UNORM target/storage\n");
+        return NULL;
+    }
+
+    EcHdSdlGpu *g = (EcHdSdlGpu *)calloc(1, sizeof(*g));
+    if (!g) return NULL;
+    g->renderer = renderer;
+    g->dev = dev;
+
+    SDL_GPUShaderCreateInfo sci;
+    SDL_zero(sci);
+    sci.code = pvs; sci.code_size = pvs_sz; sci.entrypoint = entry; sci.format = fmt;
+    sci.stage = SDL_GPU_SHADERSTAGE_VERTEX;
+    SDL_GPUShader *sh_pvs = SDL_CreateGPUShader(dev, &sci);
+
+    SDL_zero(sci);
+    sci.code = pfs; sci.code_size = pfs_sz; sci.entrypoint = entry; sci.format = fmt;
+    sci.stage = SDL_GPU_SHADERSTAGE_FRAGMENT;
+    sci.num_samplers = 1;
+    sci.num_storage_textures = 3;
+    sci.num_uniform_buffers = 1;
+    SDL_GPUShader *sh_pfs = SDL_CreateGPUShader(dev, &sci);
+
+    SDL_zero(sci);
+    sci.code = svs; sci.code_size = svs_sz; sci.entrypoint = entry; sci.format = fmt;
+    sci.stage = SDL_GPU_SHADERSTAGE_VERTEX;
+    sci.num_uniform_buffers = 1;
+    SDL_GPUShader *sh_svs = SDL_CreateGPUShader(dev, &sci);
+
+    SDL_zero(sci);
+    sci.code = sfs; sci.code_size = sfs_sz; sci.entrypoint = entry; sci.format = fmt;
+    sci.stage = SDL_GPU_SHADERSTAGE_FRAGMENT;
+    sci.num_storage_textures = 2;
+    sci.num_uniform_buffers = 1;
+    SDL_GPUShader *sh_sfs = SDL_CreateGPUShader(dev, &sci);
+
+    if (!sh_pvs || !sh_pfs || !sh_svs || !sh_sfs) {
+        fprintf(stderr, "[EC_HD] SDL_CreateGPUShader falhou: %s\n", SDL_GetError());
+        if (sh_pvs) SDL_ReleaseGPUShader(dev, sh_pvs);
+        if (sh_pfs) SDL_ReleaseGPUShader(dev, sh_pfs);
+        if (sh_svs) SDL_ReleaseGPUShader(dev, sh_svs);
+        if (sh_sfs) SDL_ReleaseGPUShader(dev, sh_sfs);
+        free(g);
+        return NULL;
+    }
+
+    SDL_GPUColorTargetDescription ctd;
+    SDL_zero(ctd);
+    ctd.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
+
+    SDL_GPUGraphicsPipelineCreateInfo pci;
+    SDL_zero(pci);
+    pci.vertex_shader = sh_pvs;
+    pci.fragment_shader = sh_pfs;
+    pci.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
+    pci.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
+    pci.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
+    pci.target_info.color_target_descriptions = &ctd;
+    pci.target_info.num_color_targets = 1;
+    g->pipe_plane = SDL_CreateGPUGraphicsPipeline(dev, &pci);
+
+    SDL_zero(ctd);
+    ctd.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
+    ctd.blend_state.enable_blend = true;
+    ctd.blend_state.src_color_blendfactor = SDL_GPU_BLENDFACTOR_SRC_ALPHA;
+    ctd.blend_state.dst_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
+    ctd.blend_state.color_blend_op = SDL_GPU_BLENDOP_ADD;
+    ctd.blend_state.src_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
+    ctd.blend_state.dst_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
+    ctd.blend_state.alpha_blend_op = SDL_GPU_BLENDOP_ADD;
+
+    SDL_zero(pci);
+    pci.vertex_shader = sh_svs;
+    pci.fragment_shader = sh_sfs;
+    pci.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLESTRIP;
+    pci.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
+    pci.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
+    pci.target_info.color_target_descriptions = &ctd;
+    pci.target_info.num_color_targets = 1;
+    g->pipe_sprite = SDL_CreateGPUGraphicsPipeline(dev, &pci);
+
+    SDL_ReleaseGPUShader(dev, sh_pvs);
+    SDL_ReleaseGPUShader(dev, sh_pfs);
+    SDL_ReleaseGPUShader(dev, sh_svs);
+    SDL_ReleaseGPUShader(dev, sh_sfs);
+
+    SDL_GPUSamplerCreateInfo smpi;
+    SDL_zero(smpi);
+    smpi.min_filter = SDL_GPU_FILTER_NEAREST;
+    smpi.mag_filter = SDL_GPU_FILTER_NEAREST;
+    smpi.mipmap_mode = SDL_GPU_SAMPLERMIPMAPMODE_NEAREST;
+    smpi.address_mode_u = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+    smpi.address_mode_v = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+    smpi.address_mode_w = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+    g->smp_nearest = SDL_CreateGPUSampler(dev, &smpi);
+
+    SDL_GPUTextureCreateInfo tci;
+    SDL_zero(tci);
+    tci.type = SDL_GPU_TEXTURETYPE_2D;
+    tci.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
+    tci.usage = SDL_GPU_TEXTUREUSAGE_GRAPHICS_STORAGE_READ;
+    tci.width = 1u;
+    tci.height = 1u;
+    tci.layer_count_or_depth = 1u;
+    tci.num_levels = 1u;
+    tci.sample_count = SDL_GPU_SAMPLECOUNT_1;
+    g->tex_dummy = SDL_CreateGPUTexture(dev, &tci);
+
+    if (!g->pipe_plane || !g->pipe_sprite || !g->smp_nearest || !g->tex_dummy) {
+        fprintf(stderr, "[EC_HD] falha ao criar pipelines/sampler SDL_gpu: %s\n", SDL_GetError());
+        if (g->pipe_plane) SDL_ReleaseGPUGraphicsPipeline(dev, g->pipe_plane);
+        if (g->pipe_sprite) SDL_ReleaseGPUGraphicsPipeline(dev, g->pipe_sprite);
+        if (g->smp_nearest) SDL_ReleaseGPUSampler(dev, g->smp_nearest);
+        if (g->tex_dummy) SDL_ReleaseGPUTexture(dev, g->tex_dummy);
+        free(g);
+        return NULL;
+    }
+
+    /* Zero out 1x1 dummy texture */
+    SDL_GPUTransferBufferCreateInfo tbci;
+    SDL_zero(tbci);
+    tbci.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
+    tbci.size = 4u;
+    SDL_GPUTransferBuffer *tb = SDL_CreateGPUTransferBuffer(dev, &tbci);
+    if (tb) {
+        void *m = SDL_MapGPUTransferBuffer(dev, tb, false);
+        if (m) {
+            memset(m, 0, 4u);
+            SDL_UnmapGPUTransferBuffer(dev, tb);
+            SDL_GPUCommandBuffer *cmd = SDL_AcquireGPUCommandBuffer(dev);
+            if (cmd) {
+                SDL_GPUCopyPass *cp = SDL_BeginGPUCopyPass(cmd);
+                SDL_GPUTextureTransferInfo tti;
+                SDL_GPUTextureRegion reg;
+                SDL_zero(tti); SDL_zero(reg);
+                tti.transfer_buffer = tb;
+                tti.pixels_per_row = 1u;
+                tti.rows_per_layer = 1u;
+                reg.texture = g->tex_dummy;
+                reg.w = 1u; reg.h = 1u; reg.d = 1u;
+                SDL_UploadToGPUTexture(cp, &tti, &reg, false);
+                SDL_EndGPUCopyPass(cp);
+                (void)SDL_SubmitGPUCommandBuffer(cmd);
+            }
+        }
+        SDL_ReleaseGPUTransferBuffer(dev, tb);
+    }
+
+    const char *drv = SDL_GetGPUDeviceDriver(dev);
+    fprintf(stderr, "[EC_HD] SDL_gpu Mode C 4x compositor pronto (driver=%s fmt=%s)\n",
+            drv ? drv : "unknown", fmt_name);
+    return g;
+}
+
+static int hd_sdl_gpu_ensure_size(EcHdSdlGpu *g, int w, int h)
+{
+    int out_w = w * EC_HD_SCALE;
+    int out_h = h * EC_HD_SCALE;
+    if (g->output && g->in_w == w && g->in_h == h)
+        return 1;
+
+    hd_sdl_gpu_release_sized(g);
+
+    SDL_GPUTextureCreateInfo tci;
+    SDL_zero(tci);
+    tci.type = SDL_GPU_TEXTURETYPE_2D;
+    tci.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
+    tci.usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
+    tci.width = (Uint32)out_w;
+    tci.height = (Uint32)out_h;
+    tci.layer_count_or_depth = 1u;
+    tci.num_levels = 1u;
+    tci.sample_count = SDL_GPU_SAMPLECOUNT_1;
+    g->gpu_output = SDL_CreateGPUTexture(g->dev, &tci);
+
+    SDL_zero(tci);
+    tci.type = SDL_GPU_TEXTURETYPE_2D;
+    tci.format = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_UINT;
+    tci.usage = SDL_GPU_TEXTUREUSAGE_GRAPHICS_STORAGE_READ;
+    tci.width = (Uint32)w;
+    tci.height = (Uint32)h;
+    tci.layer_count_or_depth = 1u;
+    tci.num_levels = 1u;
+    tci.sample_count = SDL_GPU_SAMPLECOUNT_1;
+    g->tex_map = SDL_CreateGPUTexture(g->dev, &tci);
+
+    SDL_zero(tci);
+    tci.type = SDL_GPU_TEXTURETYPE_2D;
+    tci.format = SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM;
+    tci.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER;
+    tci.width = (Uint32)w;
+    tci.height = (Uint32)h;
+    tci.layer_count_or_depth = 1u;
+    tci.num_levels = 1u;
+    tci.sample_count = SDL_GPU_SAMPLECOUNT_1;
+    g->tex_raw = SDL_CreateGPUTexture(g->dev, &tci);
+
+    SDL_GPUTransferBufferCreateInfo tbci;
+    SDL_zero(tbci);
+    tbci.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
+    tbci.size = (Uint32)((size_t)w * (size_t)h * 8u);
+    g->tb_map = SDL_CreateGPUTransferBuffer(g->dev, &tbci);
+
+    tbci.size = (Uint32)((size_t)w * (size_t)h * 4u);
+    g->tb_raw = SDL_CreateGPUTransferBuffer(g->dev, &tbci);
+
+    if (!g->gpu_output || !g->tex_map || !g->tex_raw || !g->tb_map || !g->tb_raw) {
+        fprintf(stderr, "[EC_HD] SDL_gpu texture/transfer creation failed: %s\n", SDL_GetError());
+        hd_sdl_gpu_release_sized(g);
+        return 0;
+    }
+
+    SDL_PropertiesID props = SDL_CreateProperties();
+    if (!props) {
+        hd_sdl_gpu_release_sized(g);
+        return 0;
+    }
+    SDL_SetNumberProperty(props, SDL_PROP_TEXTURE_CREATE_FORMAT_NUMBER, SDL_PIXELFORMAT_RGBA32);
+    SDL_SetNumberProperty(props, SDL_PROP_TEXTURE_CREATE_ACCESS_NUMBER, SDL_TEXTUREACCESS_STATIC);
+    SDL_SetNumberProperty(props, SDL_PROP_TEXTURE_CREATE_WIDTH_NUMBER, (Sint64)out_w);
+    SDL_SetNumberProperty(props, SDL_PROP_TEXTURE_CREATE_HEIGHT_NUMBER, (Sint64)out_h);
+    SDL_SetPointerProperty(props, SDL_PROP_TEXTURE_CREATE_GPU_TEXTURE_POINTER, g->gpu_output);
+    g->output = SDL_CreateTextureWithProperties(g->renderer, props);
+    SDL_DestroyProperties(props);
+    if (!g->output) {
+        fprintf(stderr, "[EC_HD] SDL_CreateTextureWithProperties falhou: %s\n", SDL_GetError());
+        hd_sdl_gpu_release_sized(g);
+        return 0;
+    }
+    SDL_SetTextureBlendMode(g->output, SDL_BLENDMODE_NONE);
+    SDL_SetTextureScaleMode(g->output, SDL_SCALEMODE_NEAREST);
+
+    g->in_w = w;
+    g->in_h = h;
+    g->out_w = out_w;
+    g->out_h = out_h;
+    return 1;
+}
+
+static SDL_GPUTexture *upload_rgba_gpu_tex(
+    SDL_GPUDevice *dev, SDL_GPUCopyPass *cp,
+    const uint8_t *rgba, int w, int h,
+    SDL_GPUTransferBuffer **out_tb)
+{
+    *out_tb = NULL;
+    if (!rgba || w <= 0 || h <= 0)
+        return NULL;
+
+    SDL_GPUTextureCreateInfo tci;
+    SDL_zero(tci);
+    tci.type = SDL_GPU_TEXTURETYPE_2D;
+    tci.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
+    tci.usage = SDL_GPU_TEXTUREUSAGE_GRAPHICS_STORAGE_READ;
+    tci.width = (Uint32)w;
+    tci.height = (Uint32)h;
+    tci.layer_count_or_depth = 1u;
+    tci.num_levels = 1u;
+    tci.sample_count = SDL_GPU_SAMPLECOUNT_1;
+    SDL_GPUTexture *tex = SDL_CreateGPUTexture(dev, &tci);
+    if (!tex)
+        return NULL;
+
+    size_t sz = (size_t)w * (size_t)h * 4u;
+    SDL_GPUTransferBufferCreateInfo tbci;
+    SDL_zero(tbci);
+    tbci.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
+    tbci.size = (Uint32)sz;
+    SDL_GPUTransferBuffer *tb = SDL_CreateGPUTransferBuffer(dev, &tbci);
+    if (!tb) {
+        SDL_ReleaseGPUTexture(dev, tex);
+        return NULL;
+    }
+    void *mapped = SDL_MapGPUTransferBuffer(dev, tb, false);
+    if (!mapped) {
+        SDL_ReleaseGPUTransferBuffer(dev, tb);
+        SDL_ReleaseGPUTexture(dev, tex);
+        return NULL;
+    }
+    memcpy(mapped, rgba, sz);
+    SDL_UnmapGPUTransferBuffer(dev, tb);
+
+    SDL_GPUTextureTransferInfo tti;
+    SDL_GPUTextureRegion reg;
+    SDL_zero(tti); SDL_zero(reg);
+    tti.transfer_buffer = tb;
+    tti.pixels_per_row = (Uint32)w;
+    tti.rows_per_layer = (Uint32)h;
+    reg.texture = tex;
+    reg.w = (Uint32)w;
+    reg.h = (Uint32)h;
+    reg.d = 1u;
+    SDL_UploadToGPUTexture(cp, &tti, &reg, false);
+
+    *out_tb = tb;
+    return tex;
+}
+
+static void hd_sdl_gpu_maybe_capture(EcHdSdlGpu *g)
 {
     const char *cap = getenv("EC_HD_CAPTURE");
-    if (!cap || !*cap)
+    const char *cap_map = getenv("EC_HD_CAPTURE_MAP");
+    if ((!cap || !*cap) && (!cap_map || !*cap_map))
         return;
+
     uint64_t target = 1u;
     const char *at = getenv("EC_HD_CAPTURE_AT");
     if (at && *at) {
@@ -1836,25 +1834,57 @@ static void maybe_capture_hd(EcHdGpu *gpu)
     if (s_stat_frames != target)
         return;
 
-    uint32_t *buf = (uint32_t *)malloc((size_t)gpu->out_w * (size_t)gpu->out_h * sizeof(uint32_t));
-    if (!buf)
-        return;
-    SDL_Texture *old = SDL_GetRenderTarget(gpu->renderer);
-    if (SDL_SetRenderTarget(gpu->renderer, gpu->output) == 0 &&
-        SDL_RenderReadPixels(gpu->renderer, NULL, SDL_PIXELFORMAT_ARGB8888,
-                             buf, gpu->out_w * (int)sizeof(uint32_t)) == 0) {
-        if (save_argb_png(cap, buf, gpu->out_w, gpu->out_h) == 0) {
-            fprintf(stderr, "[EC_HD_CAPTURE] frame=%llu wrote %s (%dx%d)\n",
-                    (unsigned long long)s_stat_frames, cap, gpu->out_w, gpu->out_h);
+    if (cap && *cap && g->out_w > 0 && g->out_h > 0) {
+        Uint32 byte_sz = (Uint32)((size_t)g->out_w * (size_t)g->out_h * 4u);
+        if (!g->tb_download) {
+            SDL_GPUTransferBufferCreateInfo tbci;
+            SDL_zero(tbci);
+            tbci.usage = SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD;
+            tbci.size = byte_sz;
+            g->tb_download = SDL_CreateGPUTransferBuffer(g->dev, &tbci);
+        }
+        if (g->tb_download) {
+            SDL_GPUCommandBuffer *cmd = SDL_AcquireGPUCommandBuffer(g->dev);
+            if (cmd) {
+                SDL_GPUCopyPass *cp = SDL_BeginGPUCopyPass(cmd);
+                SDL_GPUTextureRegion src;
+                SDL_GPUTextureTransferInfo dst;
+                SDL_zero(src); SDL_zero(dst);
+                src.texture = g->gpu_output;
+                src.w = (Uint32)g->out_w;
+                src.h = (Uint32)g->out_h;
+                src.d = 1u;
+                dst.transfer_buffer = g->tb_download;
+                dst.pixels_per_row = (Uint32)g->out_w;
+                dst.rows_per_layer = (Uint32)g->out_h;
+                SDL_DownloadFromGPUTexture(cp, &src, &dst);
+                SDL_EndGPUCopyPass(cp);
+                SDL_GPUFence *fence = SDL_SubmitGPUCommandBufferAndAcquireFence(cmd);
+                if (fence) {
+                    if (SDL_WaitForGPUFences(g->dev, true, &fence, 1)) {
+                        const uint8_t *rgba = (const uint8_t *)SDL_MapGPUTransferBuffer(g->dev, g->tb_download, false);
+                        uint32_t *argb = (uint32_t *)malloc((size_t)g->out_w * (size_t)g->out_h * sizeof(uint32_t));
+                        if (rgba && argb) {
+                            size_t n = (size_t)g->out_w * (size_t)g->out_h;
+                            for (size_t i = 0; i < n; ++i) {
+                                const uint8_t *px = rgba + i * 4u;
+                                argb[i] = ((uint32_t)px[3] << 24) | ((uint32_t)px[0] << 16) |
+                                          ((uint32_t)px[1] << 8) | (uint32_t)px[2];
+                            }
+                            if (save_argb_png(cap, argb, g->out_w, g->out_h) == 0) {
+                                fprintf(stderr, "[EC_HD_CAPTURE] frame=%llu wrote %s (%dx%d)\n",
+                                        (unsigned long long)s_stat_frames, cap, g->out_w, g->out_h);
+                            }
+                        }
+                        free(argb);
+                        if (rgba) SDL_UnmapGPUTransferBuffer(g->dev, g->tb_download);
+                    }
+                    SDL_ReleaseGPUFence(g->dev, fence);
+                }
+            }
         }
     }
-    SDL_SetRenderTarget(gpu->renderer, old);
-    free(buf);
 
-    /* Diagnóstico: EC_HD_CAPTURE_MAP=<png> grava o mapa nativo por pixel
-     * (R = camada*80: 0 base/backdrop, 80 plano B, 160 plano A; G = nível*80;
-     *  B = 255 se sprite HD casado). */
-    const char *cap_map = getenv("EC_HD_CAPTURE_MAP");
     if (cap_map && *cap_map && s_frame_w > 0 && s_frame_h > 0) {
         uint32_t *mb = (uint32_t *)malloc((size_t)s_frame_w * (size_t)s_frame_h * sizeof(uint32_t));
         if (mb) {
@@ -1862,9 +1892,9 @@ static void maybe_capture_hd(EcHdGpu *gpu)
                 for (int x = 0; x < s_frame_w; ++x) {
                     const uint16_t *m = s_pixel_map[y][x];
                     uint32_t r = (uint32_t)((m[2] & 3u) * 80u);
-                    uint32_t g = (uint32_t)(((m[2] >> 2) & 3u) * 80u);
+                    uint32_t gch = (uint32_t)(((m[2] >> 2) & 3u) * 80u);
                     uint32_t b = ((m[3] & 0xFFu) != 0xFFu) ? 255u : 0u;
-                    mb[(size_t)y * (size_t)s_frame_w + (size_t)x] = 0xFF000000u | (r << 16) | (g << 8) | b;
+                    mb[(size_t)y * (size_t)s_frame_w + (size_t)x] = 0xFF000000u | (r << 16) | (gch << 8) | b;
                 }
             }
             if (save_argb_png(cap_map, mb, s_frame_w, s_frame_h) == 0)
@@ -1874,7 +1904,233 @@ static void maybe_capture_hd(EcHdGpu *gpu)
     }
 }
 
-#endif /* EC_HD_HAS_GL */
+static SDL_Texture *hd_sdl_gpu_composite(
+    SDL_Renderer *renderer, SDL_Texture *base_tex,
+    const uint32_t *argb, int width, int height, int stride_px, const GVDP *vdp)
+{
+    if (!s_sdl_gpu_checked) {
+        s_sdl_gpu_checked = 1;
+        s_sdl_gpu = hd_sdl_gpu_create(renderer);
+    }
+    EcHdSdlGpu *g = s_sdl_gpu;
+    if (!g || g->failed)
+        return base_tex;
+
+    if (!hd_sdl_gpu_ensure_size(g, width, height)) {
+        g->failed = 1;
+        return base_tex;
+    }
+
+    if (!SDL_FlushRenderer(renderer))
+        return base_tex;
+
+    SDL_GPUCommandBuffer *cmd = SDL_AcquireGPUCommandBuffer(g->dev);
+    if (!cmd)
+        return base_tex;
+
+    SDL_GPUCopyPass *cp = SDL_BeginGPUCopyPass(cmd);
+    SDL_GPUTransferBuffer *temp_tbs[82];
+    int temp_tb_count = 0;
+
+    /* Lazy-upload plane textures */
+    SDL_GPUTexture *tex_pb = g->tex_dummy;
+    SDL_GPUTexture *tex_pa = g->tex_dummy;
+    if (s_frame_state < EC_HD_MAX_STATES) {
+        for (int pi = 0; pi < 2; ++pi) {
+            if (!s_plane_has_match[pi])
+                continue;
+            EcHdPlaneAsset *pa = &s_planes[s_frame_state][pi];
+            if (pa->loaded && !pa->gpu_tex && pa->hd_rgba) {
+                SDL_GPUTransferBuffer *tb = NULL;
+                pa->gpu_tex = upload_rgba_gpu_tex(g->dev, cp, pa->hd_rgba, pa->hd_w, pa->hd_h, &tb);
+                if (tb) temp_tbs[temp_tb_count++] = tb;
+                free(pa->hd_rgba);
+                pa->hd_rgba = NULL;
+            }
+            if (pa->gpu_tex) {
+                if (pi == 0) tex_pb = pa->gpu_tex;
+                else         tex_pa = pa->gpu_tex;
+            }
+        }
+    }
+
+    /* Lazy-upload sprite textures */
+    SDL_GPUTexture *spr_texes[80];
+    for (int i = 0; i < s_frame_sprite_count; ++i) {
+        EcHdSpriteAsset *sa = &s_sprites[s_frame_sprites[i].asset_idx];
+        if (sa->loaded && !sa->gpu_tex && sa->hd_rgba) {
+            SDL_GPUTransferBuffer *tb = NULL;
+            sa->gpu_tex = upload_rgba_gpu_tex(g->dev, cp, sa->hd_rgba, sa->hd_w, sa->hd_h, &tb);
+            if (tb) temp_tbs[temp_tb_count++] = tb;
+            free(sa->hd_rgba);
+            sa->hd_rgba = NULL;
+        }
+        spr_texes[i] = sa->gpu_tex;
+    }
+
+    /* Upload pixel lookup map (RGBA16UI) */
+    {
+        uint8_t *dst_map = (uint8_t *)SDL_MapGPUTransferBuffer(g->dev, g->tb_map, true);
+        if (!dst_map) {
+            SDL_EndGPUCopyPass(cp);
+            (void)SDL_CancelGPUCommandBuffer(cmd);
+            for (int i = 0; i < temp_tb_count; ++i) SDL_ReleaseGPUTransferBuffer(g->dev, temp_tbs[i]);
+            return base_tex;
+        }
+        size_t row_bytes = (size_t)width * 8u;
+        for (int y = 0; y < height; ++y) {
+            uint8_t *row_dst = dst_map + (size_t)y * row_bytes;
+            memcpy(row_dst, &s_pixel_map[y][0][0], row_bytes);
+            ec_hud_names_mask_hd_row(vdp, width, y, (uint16_t (*)[4])row_dst);
+        }
+        SDL_UnmapGPUTransferBuffer(g->dev, g->tb_map);
+
+        SDL_GPUTextureTransferInfo tti;
+        SDL_GPUTextureRegion reg;
+        SDL_zero(tti); SDL_zero(reg);
+        tti.transfer_buffer = g->tb_map;
+        tti.pixels_per_row = (Uint32)width;
+        tti.rows_per_layer = (Uint32)height;
+        reg.texture = g->tex_map;
+        reg.w = (Uint32)width;
+        reg.h = (Uint32)height;
+        reg.d = 1u;
+        SDL_UploadToGPUTexture(cp, &tti, &reg, true);
+    }
+
+    /* Resolve base GPU texture (zero-copy from B+ or upload native ARGB frame) */
+    SDL_GPUTexture *base_gpu_tex = NULL;
+    if (base_tex) {
+        base_gpu_tex = (SDL_GPUTexture *)SDL_GetPointerProperty(
+            SDL_GetTextureProperties(base_tex),
+            SDL_PROP_TEXTURE_GPU_TEXTURE_POINTER, NULL);
+    }
+    if (!base_gpu_tex) {
+        uint8_t *dst_raw = (uint8_t *)SDL_MapGPUTransferBuffer(g->dev, g->tb_raw, true);
+        if (!dst_raw) {
+            SDL_EndGPUCopyPass(cp);
+            (void)SDL_CancelGPUCommandBuffer(cmd);
+            for (int i = 0; i < temp_tb_count; ++i) SDL_ReleaseGPUTransferBuffer(g->dev, temp_tbs[i]);
+            return base_tex;
+        }
+        size_t row_bytes = (size_t)width * 4u;
+        for (int y = 0; y < height; ++y)
+            memcpy(dst_raw + (size_t)y * row_bytes, argb + (size_t)y * (size_t)stride_px, row_bytes);
+        SDL_UnmapGPUTransferBuffer(g->dev, g->tb_raw);
+
+        SDL_GPUTextureTransferInfo tti;
+        SDL_GPUTextureRegion reg;
+        SDL_zero(tti); SDL_zero(reg);
+        tti.transfer_buffer = g->tb_raw;
+        tti.pixels_per_row = (Uint32)width;
+        tti.rows_per_layer = (Uint32)height;
+        reg.texture = g->tex_raw;
+        reg.w = (Uint32)width;
+        reg.h = (Uint32)height;
+        reg.d = 1u;
+        SDL_UploadToGPUTexture(cp, &tti, &reg, true);
+        base_gpu_tex = g->tex_raw;
+    }
+
+    SDL_EndGPUCopyPass(cp);
+
+    /* Render pass: Pass 1 (Planes + Base) + Pass 2 (Matched SAT HD Sprites) */
+    SDL_GPUColorTargetInfo cti;
+    SDL_zero(cti);
+    cti.texture = g->gpu_output;
+    cti.load_op = SDL_GPU_LOADOP_DONT_CARE;
+    cti.store_op = SDL_GPU_STOREOP_STORE;
+    cti.cycle = true;
+
+    SDL_GPURenderPass *rp = SDL_BeginGPURenderPass(cmd, &cti, 1, NULL);
+    if (!rp) {
+        (void)SDL_CancelGPUCommandBuffer(cmd);
+        for (int i = 0; i < temp_tb_count; ++i) SDL_ReleaseGPUTransferBuffer(g->dev, temp_tbs[i]);
+        return base_tex;
+    }
+
+    SDL_GPUViewport vp;
+    vp.x = 0.0f; vp.y = 0.0f;
+    vp.w = (float)g->out_w; vp.h = (float)g->out_h;
+    vp.min_depth = 0.0f; vp.max_depth = 1.0f;
+    SDL_SetGPUViewport(rp, &vp);
+
+    SDL_Rect sc;
+    sc.x = 0; sc.y = 0; sc.w = g->out_w; sc.h = g->out_h;
+    SDL_SetGPUScissor(rp, &sc);
+
+    /* Pass 1 */
+    SDL_BindGPUGraphicsPipeline(rp, g->pipe_plane);
+    SDL_GPUTextureSamplerBinding smp_bind;
+    smp_bind.texture = base_gpu_tex;
+    smp_bind.sampler = g->smp_nearest;
+    SDL_BindGPUFragmentSamplers(rp, 0, &smp_bind, 1);
+
+    SDL_GPUTexture *pl_ro[3] = { g->tex_map, tex_pb, tex_pa };
+    SDL_BindGPUFragmentStorageTextures(rp, 0, pl_ro, 3);
+
+    HdPlaneUniforms pu;
+    pu.u_in_w  = width;
+    pu.u_in_h  = height;
+    pu.u_out_w = g->out_w;
+    pu.u_out_h = g->out_h;
+    SDL_PushGPUFragmentUniformData(cmd, 0, &pu, (Uint32)sizeof(pu));
+    SDL_DrawGPUPrimitives(rp, 3u, 1u, 0u, 0u);
+
+    /* Pass 2 */
+    if (s_frame_sprite_count > 0) {
+        SDL_BindGPUGraphicsPipeline(rp, g->pipe_sprite);
+        for (int i = 0; i < s_frame_sprite_count; ++i) {
+            if (!spr_texes[i])
+                continue;
+            const EcHdFrameSprite *fs = &s_frame_sprites[i];
+            int rw = fs->spr_w * EC_HD_SCALE;
+            int rh = fs->spr_h * EC_HD_SCALE;
+
+            SDL_GPUTexture *sp_ro[2] = { spr_texes[i], g->tex_map };
+            SDL_BindGPUFragmentStorageTextures(rp, 0, sp_ro, 2);
+
+            HdSprVSUniforms vu;
+            memset(&vu, 0, sizeof(vu));
+            vu.u_rect[0] = (float)(fs->ox0 * EC_HD_SCALE);
+            vu.u_rect[1] = (float)(fs->sy0 * EC_HD_SCALE);
+            vu.u_rect[2] = (float)rw;
+            vu.u_rect[3] = (float)rh;
+            vu.u_out_size[0] = (float)g->out_w;
+            vu.u_out_size[1] = (float)g->out_h;
+            vu.u_spr_size[0] = rw;
+            vu.u_spr_size[1] = rh;
+            vu.u_hflip = fs->hflip_draw;
+            SDL_PushGPUVertexUniformData(cmd, 0, &vu, (Uint32)sizeof(vu));
+
+            HdSprFSUniforms fu;
+            memset(&fu, 0, sizeof(fu));
+            fu.u_spr_size[0] = rw;
+            fu.u_spr_size[1] = rh;
+            fu.u_link = fs->link;
+            SDL_PushGPUFragmentUniformData(cmd, 0, &fu, (Uint32)sizeof(fu));
+
+            SDL_DrawGPUPrimitives(rp, 4u, 1u, 0u, 0u);
+        }
+    }
+
+    SDL_EndGPURenderPass(rp);
+    bool submitted = SDL_SubmitGPUCommandBuffer(cmd);
+    for (int i = 0; i < temp_tb_count; ++i)
+        SDL_ReleaseGPUTransferBuffer(g->dev, temp_tbs[i]);
+
+    if (!submitted) {
+        fprintf(stderr, "[EC_HD] SDL_SubmitGPUCommandBuffer falhou: %s; mantendo fallback\n", SDL_GetError());
+        g->failed = 1;
+        return base_tex;
+    }
+
+    s_stat_frames++;
+    hd_sdl_gpu_maybe_capture(g);
+    return g->output;
+}
+
+#endif /* EC_HD_HAS_SDL_GPU */
 
 struct SDL_Texture *ec_hd_composite_gpu(struct SDL_Renderer *renderer,
                                         struct SDL_Texture *activation,
@@ -1884,8 +2140,8 @@ struct SDL_Texture *ec_hd_composite_gpu(struct SDL_Renderer *renderer,
                                         const GVDP *fallback_vdp,
                                         uint16_t state_id)
 {
-#if EC_HD_HAS_GL
-    if (!ec_hd_is_active() || !renderer || !activation || !argb ||
+#if EC_HD_HAS_SDL_GPU
+    if (!ec_hd_is_active() || !renderer || !argb ||
         width <= 0 || height <= 0 || stride_px < width)
         return base_tex;
 
@@ -1905,145 +2161,10 @@ struct SDL_Texture *ec_hd_composite_gpu(struct SDL_Renderer *renderer,
         return base_tex;
     }
 
-    if (!s_gpu_checked) {
-        s_gpu_checked = 1;
-        s_gpu = hd_gpu_create(renderer, activation);
-    }
-    if (!s_gpu || s_gpu->failed)
-        return base_tex;
-    if (SDL_GL_GetCurrentContext() != s_gpu->context) {
-        s_gpu->failed = 1;
-        return base_tex;
-    }
-
-    SDL_Texture *old_target = SDL_GetRenderTarget(renderer);
-    EcHdGlState st;
-    hd_state_begin(&s_gpu->gl, &st);
-
-    if (!hd_gpu_ensure_size(s_gpu, width, height)) {
-        hd_state_end(&s_gpu->gl, &st);
-        return base_tex;
-    }
-
-    /* Upload pixel lookup map (RGBA16UI, stride = GVDP_MAX_WIDTH pixels) */
-    s_gpu->gl.ActiveTexture(GL_TEXTURE1);
-    s_gpu->gl.BindTexture(GL_TEXTURE_2D, s_gpu->tex_map);
-    s_gpu->gl.PixelStorei(GL_UNPACK_ROW_LENGTH, GVDP_MAX_WIDTH);
-    s_gpu->gl.TexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, width, height,
-                            GL_RGBA_INTEGER, GL_UNSIGNED_SHORT, &s_pixel_map[0][0][0]);
-    s_gpu->gl.PixelStorei(GL_UNPACK_ROW_LENGTH, 0);
-
-    GLuint tex_pb = s_gpu->tex_dummy;
-    GLuint tex_pa = s_gpu->tex_dummy;
-    if (s_frame_state < EC_HD_MAX_STATES) {
-        if (s_plane_has_match[0])
-            tex_pb = ensure_plane_gl_tex(s_gpu, &s_planes[s_frame_state][0]);
-        if (s_plane_has_match[1])
-            tex_pa = ensure_plane_gl_tex(s_gpu, &s_planes[s_frame_state][1]);
-    }
-
-    /* Upload sprite textures lazily before binding FBO */
-    GLuint spr_texes[80];
-    for (int i = 0; i < s_frame_sprite_count; ++i)
-        spr_texes[i] = ensure_sprite_gl_tex(s_gpu, &s_sprites[s_frame_sprites[i].asset_idx]);
-
-    /* Upload raw native frame if no B+ base_tex is provided */
-    if (!base_tex) {
-        s_gpu->gl.ActiveTexture(GL_TEXTURE0);
-        s_gpu->gl.BindTexture(GL_TEXTURE_2D, s_gpu->tex_raw);
-        s_gpu->gl.PixelStorei(GL_UNPACK_ROW_LENGTH, stride_px);
-        s_gpu->gl.TexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, width, height,
-                                GL_BGRA, GL_UNSIGNED_BYTE, argb);
-        s_gpu->gl.PixelStorei(GL_UNPACK_ROW_LENGTH, 0);
-    }
-
-    hd_state_end(&s_gpu->gl, &st);
-
-    if (SDL_SetRenderTarget(renderer, s_gpu->output) != 0)
-        return base_tex;
-    if (SDL_RenderFlush(renderer) != 0) {
-        SDL_SetRenderTarget(renderer, old_target);
-        return base_tex;
-    }
-
-    hd_state_begin(&s_gpu->gl, &st);
-
-    /* Pass 1: Base (B+ 4x or native 4x) + HD Plane A / Plane B replacement */
-    float bw = 1.0f, bh = 1.0f;
-    int bound_sdl_base = 0;
-    s_gpu->gl.ActiveTexture(GL_TEXTURE0);
-    if (base_tex && SDL_GL_BindTexture(base_tex, &bw, &bh) == 0) {
-        bound_sdl_base = 1;
-    } else {
-        s_gpu->gl.BindTexture(GL_TEXTURE_2D, s_gpu->tex_raw);
-    }
-    s_gpu->gl.ActiveTexture(GL_TEXTURE1);
-    s_gpu->gl.BindTexture(GL_TEXTURE_2D, s_gpu->tex_map);
-    s_gpu->gl.ActiveTexture(GL_TEXTURE2);
-    s_gpu->gl.BindTexture(GL_TEXTURE_2D, tex_pb);
-    s_gpu->gl.ActiveTexture(GL_TEXTURE3);
-    s_gpu->gl.BindTexture(GL_TEXTURE_2D, tex_pa);
-
-    s_gpu->gl.UseProgram(s_gpu->plane_prog);
-    s_gpu->gl.BindVertexArray(s_gpu->vao);
-    s_gpu->gl.Uniform1i(s_gpu->pl_u_base, 0);
-    s_gpu->gl.Uniform1i(s_gpu->pl_u_map, 1);
-    s_gpu->gl.Uniform1i(s_gpu->pl_u_plane_b, 2);
-    s_gpu->gl.Uniform1i(s_gpu->pl_u_plane_a, 3);
-    s_gpu->gl.Uniform1i(s_gpu->pl_u_base_4x, bound_sdl_base ? 1 : 0);
-    s_gpu->gl.Uniform2f(s_gpu->pl_u_base_uv, bw, bh);
-    s_gpu->gl.Uniform2i(s_gpu->pl_u_out_size, s_gpu->out_w, s_gpu->out_h);
-    s_gpu->gl.Viewport(0, 0, s_gpu->out_w, s_gpu->out_h);
-    s_gpu->gl.DrawArrays(GL_TRIANGLES, 0, 3);
-
-    if (bound_sdl_base)
-        SDL_GL_UnbindTexture(base_tex);
-
-    /* Pass 2: Matched SAT HD Sprites (with exact VDP owner occlusion + 4x smooth alpha) */
-    if (s_frame_sprite_count > 0) {
-        s_gpu->gl.Enable(GL_BLEND);
-        s_gpu->gl.BlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-        s_gpu->gl.UseProgram(s_gpu->spr_prog);
-        s_gpu->gl.ActiveTexture(GL_TEXTURE1);
-        s_gpu->gl.BindTexture(GL_TEXTURE_2D, s_gpu->tex_map);
-        s_gpu->gl.Uniform1i(s_gpu->sp_u_tex, 0);
-        s_gpu->gl.Uniform1i(s_gpu->sp_u_map, 1);
-        s_gpu->gl.Uniform2f(s_gpu->sp_u_out_size, (float)s_gpu->out_w, (float)s_gpu->out_h);
-
-        for (int i = 0; i < s_frame_sprite_count; ++i) {
-            if (!spr_texes[i])
-                continue;
-            const EcHdFrameSprite *fs = &s_frame_sprites[i];
-            int rw = fs->spr_w * EC_HD_SCALE;
-            int rh = fs->spr_h * EC_HD_SCALE;
-            s_gpu->gl.ActiveTexture(GL_TEXTURE0);
-            s_gpu->gl.BindTexture(GL_TEXTURE_2D, spr_texes[i]);
-            s_gpu->gl.Uniform4f(s_gpu->sp_u_rect,
-                                (float)(fs->ox0 * EC_HD_SCALE),
-                                (float)(fs->sy0 * EC_HD_SCALE),
-                                (float)rw, (float)rh);
-            s_gpu->gl.Uniform2i(s_gpu->sp_u_spr_size, rw, rh);
-            s_gpu->gl.Uniform1i(s_gpu->sp_u_hflip, fs->hflip_draw);
-            s_gpu->gl.Uniform1i(s_gpu->sp_u_link, fs->link);
-            s_gpu->gl.DrawArrays(GL_TRIANGLE_STRIP, 0, 4);
-        }
-        s_gpu->gl.Disable(GL_BLEND);
-    }
-
-    GLenum err = s_gpu->gl.GetError();
-    hd_state_end(&s_gpu->gl, &st);
-    if (SDL_SetRenderTarget(renderer, old_target) != 0)
-        err = GL_INVALID_OPERATION;
-
-    if (err != GL_NO_ERROR) {
-        fprintf(stderr, "[EC_HD] GL error=0x%x; mantendo fallback\n", (unsigned)err);
-        s_gpu->failed = 1;
-        return base_tex;
-    }
-
-    s_stat_frames++;
-    maybe_capture_hd(s_gpu);
-    return s_gpu->output;
+    (void)activation;
+    if (SDL_GetGPURendererDevice(renderer) != NULL)
+        return hd_sdl_gpu_composite(renderer, base_tex, argb, width, height, stride_px, fallback_vdp);
+    return base_tex;
 #else
     (void)renderer; (void)activation; (void)argb; (void)width;
     (void)height; (void)stride_px; (void)fallback_vdp; (void)state_id;
@@ -2053,33 +2174,30 @@ struct SDL_Texture *ec_hd_composite_gpu(struct SDL_Renderer *renderer,
 
 void ec_hd_destroy_gpu(void)
 {
-#if EC_HD_HAS_GL
-    if (s_gpu) {
-        int has_ctx = (s_gpu->gl.GetError && SDL_GL_GetCurrentContext() == s_gpu->context);
-        if (has_ctx) {
+#if EC_HD_HAS_SDL_GPU
+    if (s_sdl_gpu) {
+        EcHdSdlGpu *g = s_sdl_gpu;
+        hd_sdl_gpu_release_sized(g);
+        if (g->dev) {
             for (int i = 0; i < s_sprite_count; ++i) {
-                if (s_sprites[i].gl_tex) {
-                    s_gpu->gl.DeleteTextures(1, &s_sprites[i].gl_tex);
-                    s_sprites[i].gl_tex = 0;
+                if (s_sprites[i].gpu_tex) {
+                    SDL_ReleaseGPUTexture(g->dev, s_sprites[i].gpu_tex);
+                    s_sprites[i].gpu_tex = NULL;
                 }
             }
             for (int st = 0; st < EC_HD_MAX_STATES; ++st) {
                 for (int pi = 0; pi < 2; ++pi) {
-                    if (s_planes[st][pi].gl_tex) {
-                        s_gpu->gl.DeleteTextures(1, &s_planes[st][pi].gl_tex);
-                        s_planes[st][pi].gl_tex = 0;
+                    if (s_planes[st][pi].gpu_tex) {
+                        SDL_ReleaseGPUTexture(g->dev, s_planes[st][pi].gpu_tex);
+                        s_planes[st][pi].gpu_tex = NULL;
                     }
                 }
             }
-            if (s_gpu->tex_map) s_gpu->gl.DeleteTextures(1, &s_gpu->tex_map);
-            if (s_gpu->tex_raw) s_gpu->gl.DeleteTextures(1, &s_gpu->tex_raw);
-            if (s_gpu->tex_dummy) s_gpu->gl.DeleteTextures(1, &s_gpu->tex_dummy);
-            if (s_gpu->vao) s_gpu->gl.DeleteVertexArrays(1, &s_gpu->vao);
-            if (s_gpu->plane_prog) s_gpu->gl.DeleteProgram(s_gpu->plane_prog);
-            if (s_gpu->spr_prog) s_gpu->gl.DeleteProgram(s_gpu->spr_prog);
+            if (g->tex_dummy) SDL_ReleaseGPUTexture(g->dev, g->tex_dummy);
+            if (g->smp_nearest) SDL_ReleaseGPUSampler(g->dev, g->smp_nearest);
+            if (g->pipe_plane) SDL_ReleaseGPUGraphicsPipeline(g->dev, g->pipe_plane);
+            if (g->pipe_sprite) SDL_ReleaseGPUGraphicsPipeline(g->dev, g->pipe_sprite);
         }
-        if (s_gpu->output)
-            SDL_DestroyTexture(s_gpu->output);
         if (s_stat_frames > 0) {
             double plane_pct = s_stat_total_px
                 ? (100.0 * (double)s_stat_plane_px / (double)s_stat_total_px)
@@ -2093,10 +2211,10 @@ void ec_hd_destroy_gpu(void)
                     (unsigned long long)s_stat_spr_matched,
                     (unsigned long long)s_stat_spr_total, spr_pct);
         }
-        free(s_gpu);
-        s_gpu = NULL;
+        free(g);
+        s_sdl_gpu = NULL;
     }
-    s_gpu_checked = 0;
+    s_sdl_gpu_checked = 0;
 #endif
     for (int i = 0; i < s_sprite_count; ++i) {
         free(s_sprites[i].hd_rgba);

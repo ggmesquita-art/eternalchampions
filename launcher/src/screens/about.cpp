@@ -32,7 +32,7 @@ public:
             "voc\xC3\xAA fornece a sua (vers\xC3\xA3o US, validada por SHA-256).",
             "",
             "Licen\xC3\xA7""as de terceiros",
-            "\xE2\x80\xA2 SDL2 \xE2\x80\x94 zlib        \xE2\x80\xA2 libpng / zlib \xE2\x80\x94 licen\xC3\xA7""as libpng e zlib",
+            "\xE2\x80\xA2 SDL3 \xE2\x80\x94 zlib        \xE2\x80\xA2 libpng / zlib \xE2\x80\x94 licen\xC3\xA7""as libpng e zlib",
             "\xE2\x80\xA2 TinySoundFont (tsf) \xE2\x80\x94 MIT        \xE2\x80\xA2 SoundFont GM do jogo: ver assets/soundfonts",
             "\xE2\x80\xA2 Shaders libretro \xE2\x80\x94 licen\xC3\xA7""as indicadas no cabe\xC3\xA7""alho de cada preset",
             "\xE2\x80\xA2 Fontes: as do sistema (Georgia, Segoe UI), rasterizadas em tempo de execu\xC3\xA7\xC3\xA3o;",

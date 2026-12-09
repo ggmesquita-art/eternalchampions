@@ -5,6 +5,7 @@
 //                                    [--frames N] [--size WxH]
 // (renderiza a tela N frames a 60 fps simulados e grava o canvas 1280x720 em PNG, sem interacao)
 #include "app.h"
+#include <SDL3/SDL_main.h>
 #include "ini.h"
 #include "studio.h"
 #include "widgets.h"
@@ -220,7 +221,7 @@ static int run_interactive(App& app, const Args& a) {
         }
         if (!app.has_screens()) break;
 
-        Uint32 wf = SDL_GetWindowFlags(app.render.window);
+        SDL_WindowFlags wf = SDL_GetWindowFlags(app.render.window);
         if (app.game_running || (wf & SDL_WINDOW_MINIMIZED)) {   // idle barato: sem desenhar
             SDL_Delay(60);
             continue;

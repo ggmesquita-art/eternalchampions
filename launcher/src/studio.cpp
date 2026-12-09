@@ -1,5 +1,5 @@
 #include "studio.h"
-#include <SDL.h>
+#include <SDL3/SDL.h>
 #include "os.h"
 #include <algorithm>
 #include <cmath>
@@ -308,28 +308,37 @@ bool Studio::save(std::string* err) {
 // ---------------------------------------------------------------------------
 // audio
 // ---------------------------------------------------------------------------
-static void SDLCALL audio_trampoline(void* ud, Uint8* stream, int len) {
-    static_cast<Studio*>(ud)->audio_callback(reinterpret_cast<float*>(stream), len / (int)(2 * sizeof(float)));
+static void SDLCALL audio_trampoline(void* ud, SDL_AudioStream* stream, int additional_amount, int total_amount) {
+    (void)total_amount;
+    if (additional_amount <= 0) return;
+    auto* self = static_cast<Studio*>(ud);
+    float buf[2048];
+    int rem_frames = additional_amount / (int)(2 * sizeof(float));
+    while (rem_frames > 0) {
+        int chunk = rem_frames > 1024 ? 1024 : rem_frames;
+        self->audio_callback(buf, chunk);
+        SDL_PutAudioStreamData(stream, buf, chunk * (int)(2 * sizeof(float)));
+        rem_frames -= chunk;
+    }
 }
 
 bool Studio::open_audio_device() {
-    if (dev_id_) return true;
-    if (!SDL_WasInit(SDL_INIT_AUDIO) && SDL_InitSubSystem(SDL_INIT_AUDIO) != 0) return false;
-    SDL_AudioSpec want{}, have{};
-    want.freq = ecr::kPreviewRate; want.format = AUDIO_F32SYS; want.channels = 2; want.samples = 1024;
-    want.callback = audio_trampoline; want.userdata = this;
-    dev_id_ = SDL_OpenAudioDevice(nullptr, 0, &want, &have, 0);   // sem mudancas: a previa e sempre 48 kHz f32 estereo
-    if (!dev_id_) return false;
-    SDL_PauseAudioDevice(dev_id_, 0);
+    if (stream_) return true;
+    if (!SDL_WasInit(SDL_INIT_AUDIO) && !SDL_InitSubSystem(SDL_INIT_AUDIO)) return false;
+    SDL_AudioSpec want{};
+    want.freq = ecr::kPreviewRate; want.format = SDL_AUDIO_F32; want.channels = 2;
+    stream_ = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &want, audio_trampoline, this);   // sem mudancas: a previa e sempre 48 kHz f32 estereo
+    if (!stream_) return false;
+    SDL_ResumeAudioStreamDevice(stream_);
     return true;
 }
 
 void Studio::close_audio_device() {
-    if (dev_id_) { SDL_CloseAudioDevice(dev_id_); dev_id_ = 0; }
+    if (stream_) { SDL_DestroyAudioStream(stream_); stream_ = nullptr; }
 }
 
 void Studio::play(bool on) {
-    if (on && !dev_id_ && !headless_) open_audio_device();
+    if (on && !stream_ && !headless_) open_audio_device();
     if (on && synth_.finished()) synth_.seek_frames(0);
     playing_ = on;
 }

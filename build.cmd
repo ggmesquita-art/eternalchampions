@@ -33,7 +33,6 @@ if /i "%~1"=="reconfigure" (set "DO_CONFIGURE=1" & shift)
 if defined DO_CONFIGURE (
   echo === CONFIGURE ===
   "%CMAKE%" -S game -B build -G Ninja -DCMAKE_BUILD_TYPE=Release ^
-    -DCMAKE_PREFIX_PATH="%ROOT%/segagenesisrecomp/runner/external/SDL2/SDL2-2.28.5" ^
     -DCMAKE_TOOLCHAIN_FILE="%VCPKG_TOOLCHAIN%" ^
     -DVCPKG_INSTALLED_DIR="%VCPKG_INSTALLED%" -DVCPKG_MANIFEST_MODE=OFF ^
     -DVCPKG_TARGET_TRIPLET=x64-windows %1 %2 %3 %4 %5 %6 %7 %8 %9

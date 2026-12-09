@@ -1,0 +1,39 @@
+# lite-superxbr: NO neural stage. ec-dedither (native) -> super-xBR 3 passes (2x) -> jinc2 to viewport -> light RCAS.
+# Smooth pixel-art upscale for weak/medium GPUs. Use: --shader-preset lite-superxbr
+shaders = 6
+
+shader0 = ../ec/ec-dedither.slang
+alias0 = "XbrSource"
+filter_linear0 = false
+scale_type0 = source
+scale0 = 1.0
+
+shader1 = ../libretro-slang/xbr/super-xbr/super-xbr-pass0.slang
+filter_linear1 = false
+scale_type1 = source
+scale1 = 1.0
+
+shader2 = ../libretro-slang/xbr/super-xbr/super-xbr-pass1.slang
+filter_linear2 = false
+scale_type2 = source
+scale2 = 2.0
+
+shader3 = ../libretro-slang/xbr/super-xbr/super-xbr-pass2.slang
+filter_linear3 = false
+scale_type3 = source
+scale3 = 1.0
+
+shader4 = ../libretro-slang/xbr/super-xbr/custom-jinc2-sharper.slang
+filter_linear4 = false
+scale_type4 = viewport
+scale4 = 1.0
+
+shader5 = ../libretro-slang/fsr/fsr-pass1.slang
+filter_linear5 = true
+scale_type5 = source
+scale5 = 1.0
+wrap_mode5 = "clamp_to_edge"
+
+EC_DEDITHER_MODE = 2.0
+FSR_SHARPENING = 0.6
+FSR_FILMGRAIN = 0.0

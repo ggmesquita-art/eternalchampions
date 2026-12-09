@@ -736,6 +736,8 @@ def run_native(
     env["SDL_VIDEODRIVER"] = "dummy"
     env["SDL_AUDIODRIVER"] = "dummy"
     env["SDL_RENDER_DRIVER"] = "software"
+    env["GENESIS_NO_SETTINGS"] = "1"
+    env["GENESIS_NO_LIVE_INPUT"] = "1"
     if env_extra:
         env.update(env_extra)
 
