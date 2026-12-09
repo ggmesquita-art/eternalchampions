@@ -40,7 +40,7 @@ git -C "$ROOT" ls-files -- 'assets/audio_remaster/*.toml' | while read -r f; do
     cp "$ROOT/$f" "$P/assets/audio_remaster/$rel"
 done
 find "$ROOT/assets/models" -maxdepth 1 -type f \( -name '*.bin' -o -name '*.onnx' \) -exec cp {} "$P/assets/models/" \;
-cp -R "$ROOT/assets/soundfonts" "$P/assets/soundfonts"
+git -c safe.directory='*' -C "$ROOT" ls-files -z -- assets/soundfonts | (cd "$ROOT" && tar --null -T - -cf -) | tar -C "$P" -xf -
 cp "$ROOT/tools/launcher/extract_ui_assets.py" "$P/tools/launcher/"
 # Modo C (HD): manifest AnimeSharp + arte aprovada e originais versionados (o Flux nao e distribuido)
 mkdir -p "$P/pipeline"

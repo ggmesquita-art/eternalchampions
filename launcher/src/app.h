@@ -11,7 +11,7 @@
 #include <string>
 #include <vector>
 
-#define EC_LAUNCHER_VERSION "2.0.0"
+#define EC_LAUNCHER_VERSION "2.0.1"
 
 class App;
 
