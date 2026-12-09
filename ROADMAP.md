@@ -1,8 +1,8 @@
 # ROADMAP.md — Eternal Champions Recomp (v3.0)
 
-> **Baseline:** `v1.0.2` (`eternalchampions@71053b3` · `segagenesisrecomp@05d7175`, branch `eternalchampions`).
+> **Baseline:** `v1.0.2` → **`v2.0.0`** (`eternalchampions@58e84a4` · `segagenesisrecomp@bfdad8c`, branch `eternalchampions` — Trilhas `R`, `I` + `I3.5`/B1, `F3`, `F4.1–F4.2` e `H1–H5` concluídas).
 > **Fila executável ativa:** [`TASK.md`](TASK.md) · **Arquitetura base:** [`docs/DESIGN.md`](docs/DESIGN.md) · **Alta taxa / FrameGen:** [`docs/FRAMEGEN_ROADMAP.md`](docs/FRAMEGEN_ROADMAP.md).
-> **Foco estratégico:** fechar as pendências da linha `v1.x` (`A5.5`, `X1`, bugfixes abertos), migrar a pilha gráfica para **SDL3 + `SDL_gpu`** (Direct3D 12, Vulkan e Metal unificados, destravando o macOS e removendo a dependência de OpenGL 4.3 no Windows/Linux) e habilitar apresentação em alta taxa (`X2` + `Trilha I`).
+> **Foco estratégico:** após consolidar **SDL3 + `SDL_gpu`** (Direct3D 12, Vulkan e Metal), apresentação em alta taxa (Optical Flow GPU & VDP) e HUD/QoL da **`v2.0.0`**, fechar as pendências abertas (`B1`, `L7.QA`), validar Metal em hardware macOS e avaliar extensões externas (`I4` / `X4` / `X3`).
 
 ---
 

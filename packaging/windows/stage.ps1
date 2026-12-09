@@ -39,7 +39,12 @@ Pop-Location
 $md = Join-Path $stage 'assets\models'
 New-Item -ItemType Directory -Force $md | Out-Null
 Get-ChildItem (Join-Path $root 'assets\models') -File | Where-Object { $_.Extension -in '.bin','.onnx' } | Copy-Item -Destination $md
-Copy-Item -Recurse (Join-Path $root 'assets\soundfonts') (Join-Path $stage 'assets\soundfonts')
+git -C $root ls-files -- assets/soundfonts | ForEach-Object {
+    $dst = Join-Path $stage $_
+    $dir = Split-Path $dst
+    if (-not (Test-Path $dir)) { New-Item -ItemType Directory -Force $dir | Out-Null }
+    Copy-Item (Join-Path $root $_) $dst
+}
 
 # Modo C (HD): manifest AnimeSharp + arte aprovada e originais versionados (o Flux nao e distribuido)
 New-Item -ItemType Directory -Force (Join-Path $stage 'pipeline') | Out-Null

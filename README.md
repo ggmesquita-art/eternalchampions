@@ -3,8 +3,10 @@
 
 Recompilação estática de **Eternal Champions** (Sega Genesis / Mega Drive, 1993) para PC nativo. O código 68000 do cartucho é traduzido para C no build pelo [segagenesisrecomp](https://github.com/mstan/segagenesisrecomp) e roda sobre um runner SDL3 (`SDL_gpu` + DX12/Vulkan/Metal). Não há emulação de CPU no caminho normal. Por cima do jogo original o projeto acrescenta:
 
-- **widescreen** em tempo real (16:9, 21:9 e adaptativo), com margens reconstruídas a partir da VRAM e da ROM;
-- **upscale neural B+** (`SDL_gpu` Compute DXIL/SPIR-V/Metal ou ONNX Runtime/CUDA), **shaders RetroArch** (`.slangp`) e substituição de sprites e planos em HD;
+- **widescreen** em tempo real (16:9, 21:9, 32:9 e adaptativo), com margens reconstruídas a partir da VRAM e da ROM;
+- **upscale neural B+** (`SDL_gpu` Compute DXIL/SPIR-V/Metal ou ONNX Runtime/CUDA), **shaders RetroArch** (`.slangp`) e substituição de sprites e planos em HD (**Modo C**);
+- **suavização em alta taxa (120/144 Hz)** via **Optical Flow GPU Compute** (`--framegen flow`) ou interpolação nativa da VDP (`--framegen vdp`), além de presets para Lossless Scaling e NVIDIA Smooth Motion;
+- **HUD de combate e QoL:** nomes dos lutadores abaixo das barras de energia (`--hud-names`), **menu de pausa (`RESUME / EXIT TO MENU`)** e **movelists** extraídas da ROM;
 - **remaster de áudio**, com síntese SoundFont em tempo real, mixagem com o chip FM/PSG original e efeitos (DSP);
 - **launcher gráfico** (`EternalChampions`), com escolha de ROM, opções, controles, saves e o Estúdio de Remaster.
 <img width="2048" height="864" alt="ec_20261125_062627" src="https://github.com/user-attachments/assets/c1124d48-6f70-4772-8b59-cbe1fdc7a1e9" />
@@ -33,6 +35,11 @@ Recompilação estática de **Eternal Champions** (Sega Genesis / Mega Drive, 19
   - tem orçamento por quadro com queda suave para bilinear, intensidade ajustável e remoção do pontilhado (de-dither) do Mega Drive.
 - **Modo C (HD):** troca sprites e cenários por arte 4× pré-renderizada (AnimeSharp) via `SDL_gpu`, reconhecendo cada elemento na tela. Cobre 437 sprites e planos aprovados. Pode valer só para os planos ou para tudo.
 - **Shaders RetroArch** (`.slangp`): presets `remaster-crisp`, `remaster-hq`, `remaster-smooth`, `lite-scalefx` e `lite-superxbr`, com parâmetros ajustáveis. Combinam com o B+.
+- **Alta taxa 120/144 Hz (`--presentation-rate` + `--framegen flow|vdp`):**
+  - `flow`: estimação de vetores por fluxo óptico direto na GPU (`SDL_gpu` Compute HLSL/MSL, estilo LSFG), combinando com B+, Modo C e shaders e protegendo automaticamente a faixa superior do HUD (`y < 36`);
+  - `vdp`: interpolação VDP nativa por sub-quadro com captura em buffer duplo e rastreamento rígido de atores na SAT;
+  - no launcher há também ajustes rápidos em 1 clique para **Lossless Scaling (LSFG)** e **NVIDIA Smooth Motion**.
+- **Nomes dos lutadores no HUD (`--hud-names`):** camada *host-only* opt-in que exibe os nomes de P1 e P2 (e as 5 formas do Eternal Champion com `--unlock-boss`) logo abaixo das barras de energia em 4:3, widescreen, B+, Modo C, shaders e FrameGen, ocultando-se automaticamente durante overkills e transições.
 - **Exibição:** `--video-backend auto|d3d12|vulkan|metal|opengl|software`, entrelaçado `tv`/`raw`, cadência `fiber`/`accurate`, FPS alvo, tela cheia (F11 / Alt+Enter) e screenshot em PNG (F12).
 
 > **macOS:** toda a pipeline gráfica (B+, Modo C e presets `.slangp`) foi portada para `SDL_gpu` com shaders MSL embarcados em build time; a validação prática em runtime no macOS Apple Silicon (Metal) aguarda execução em hardware macOS.
@@ -53,6 +60,8 @@ Recompilação estática de **Eternal Champions** (Sega Genesis / Mega Drive, 19
 ### Jogabilidade e controles
 
 - **Eternal Champion jogável** (`--unlock-boss`), com troca de forma durante a luta: MODE + X/Y/B/A no controle de 6 botões.
+- **Menu de pausa (`PAUSE` → `RESUME / EXIT TO MENU`):** permite voltar com segurança ao menu principal no meio da luta sem reiniciar o executável nem alterar a ROM.
+- **Movelists completas:** golpes de 6 botões, atalhos de 1 botão, Provocação e 5 formas do Eternal Champion extraídos da ROM US em [docs/movements/README.md](docs/movements/README.md).
 - **Até 6 jogadores configuráveis:** teclado e/ou controle, padrão de 3 ou 6 botões e zona morta.
   - Controles Xbox, PlayStation e Nintendo são reconhecidos.
   - Combos: um botão físico aciona vários botões do Mega Drive, até 8 por jogador.
@@ -75,7 +84,7 @@ Recompilação estática de **Eternal Champions** (Sega Genesis / Mega Drive, 19
 
 - **Instalador Windows:** não pede administrador e permite escolher a ROM durante a instalação.
 - **Linux:** `.deb` e `.tar.gz`.
-- **macOS (Apple Silicon):** `.app` com as dependências embutidas (SDL2, SDL3 e libpng), sem precisar de Homebrew.
+- **macOS (Apple Silicon):** `.app` com as dependências embutidas (SDL3 e libpng), sem precisar de Homebrew.
 - Os pacotes já trazem os modelos B+, o SoundFont e a arte HD.
 - `./build.sh` compila e gera o pacote da plataforma num passo só.
 
@@ -83,10 +92,11 @@ Recompilação estática de **Eternal Champions** (Sega Genesis / Mega Drive, 19
 
 ## Recursos futuros
 
-- **Backend unificado SDL3 + `SDL_gpu`:** B+, Modo C e shaders `.slangp` já compilam para Direct3D 12 (DXIL), Vulkan (SPIR-V) e Metal (MSL). Falta validar em hardware macOS Apple Silicon.
-- **Lossless Upscale:** compatibilidade com o [Lossless Scaling](https://store.steampowered.com/app/993090/Lossless_Scaling/) (LSFG), para geração de quadros e upscale a 120/144 Hz sem mudar a lógica do jogo, que continua a ~60 ticks/s. Está previsto um perfil "Compatível com Lossless Scaling" no launcher (janela sem borda, sem interpolação nativa somada e sem o overlay do runner) e um guia de configuração com a latência medida.
+- **Validação Metal em hardware macOS:** os shaders MSL do B+, Modo C, `.slangp` e FrameGen Optical Flow já compilam e vêm embarcados via `SDL_gpu`; falta validação prática em um Mac Apple Silicon real.
+- **Extensões de FrameGen externas (`I4` / `X4` / `X3`):** exportação de vetores de movimento + profundidade sintética (`RG16F`) para FSR 3.1 FG / DLSS-G / OptiScaler caso haja acesso estável aos handles nativos DX12/Vulkan no `SDL_gpu`.
+- **Polimento & backlog:** bugfixes abertos em [docs/BUG_QUEUE.md](docs/BUG_QUEUE.md) (`B1`, incluindo sprites do Round 1 do Trident no `--unlock-boss` e SFX do overkill no Holo-Trainer), QA manual no launcher (`L7.QA`) e eventual expansão Sega CD (*Challenge from the Dark Side*).
 
-Outros itens planejados, como Direct3D 11/12 e Vulkan, geração de quadros via OptiScaler, FSR 3 e DLSS, e interpolação nativa, estão em [docs/FRAMEGEN_ROADMAP.md](docs/FRAMEGEN_ROADMAP.md).
+Acompanhe o plano completo em [ROADMAP.md](ROADMAP.md), [TASK.md](TASK.md) e [docs/FRAMEGEN_ROADMAP.md](docs/FRAMEGEN_ROADMAP.md).
 
 ---
 
@@ -98,14 +108,14 @@ Baixe o pacote do seu sistema na página de [Releases](https://github.com/ggmesq
 |---|---|---|
 | Windows 10/11 x64 | `EternalChampionsRecomp-<versão>-windows-x64-setup.exe` | Rode o instalador. Ele não pede administrador e instala em `%LOCALAPPDATA%\Programs\EternalChampionsRecomp`. Uma das telas permite escolher a ROM. |
 | Ubuntu 24.04+ / Debian 13+ | `eternalchampions-recomp_<versão>_amd64.deb` | `sudo apt install ./eternalchampions-recomp_<versão>_amd64.deb`, ou abra o arquivo na loja de aplicativos. |
-| Outras distros x86_64 (glibc ≥ 2.39) | `EternalChampionsRecomp-<versão>-linux-x86_64.tar.gz` | Extraia e rode `./install.sh` (opcional: `--rom caminho/da/rom.gen`). Instala só para o usuário, sem root. Precisa de SDL2 e libpng instalados pelo gerenciador de pacotes. |
+| Outras distros x86_64 (glibc ≥ 2.39) | `EternalChampionsRecomp-<versão>-linux-x86_64.tar.gz` | Extraia e rode `./install.sh` (opcional: `--rom caminho/da/rom.gen`). Instala só para o usuário, sem root. A `libSDL3.so` vai embutida; precisa apenas de `libpng` e `zlib` instalados pelo gerenciador de pacotes. |
 | macOS Apple Silicon (arm64) | `EternalChampionsRecomp-<versão>-macos-arm64.zip` | Descompacte e arraste o **Eternal Champions Recomp.app** para Aplicativos. O app não é assinado pela Apple: na primeira vez, clique com o botão direito e escolha **Abrir**. Shaders Metal (MSL) vêm embarcados via `SDL_gpu` (execução Metal pendente de teste em hardware Apple Silicon). Num Mac Intel, compile a partir do código-fonte. |
 
 Depois abra **Eternal Champions Recomp** no menu Iniciar ou no menu de aplicativos. A ROM não acompanha o pacote. Se ela não foi escolhida na instalação, selecione-a na tela **ROM** do launcher.
 
 No Linux, saves e configurações ficam em `~/.local/share/eternalchampions-recomp/app`; no macOS, em `~/Library/Application Support/EternalChampionsRecomp/app`.
 
-Os pacotes trazem o jogo, o launcher, os shaders, os perfis de áudio, os modelos do upscale B+ (`assets/models`) e o SoundFont do remaster de áudio (`assets/soundfonts`). A partir da v1.0.2 os pacotes trazem também a arte HD do Modo C (conjunto AnimeSharp: `pipeline/manifest.json`, `assets/hd/` e `assets/catalog/`). A v1.0.0 não trazia os modelos nem o SoundFont, e a v1.0.1 não trazia a arte HD; nessas versões, copie as pastas do repositório para a pasta do jogo. A extração da arte da ROM para o tema do launcher precisa de Python 3 com `numpy` e `Pillow`; sem eles o launcher usa um tema procedural.
+Os pacotes trazem o jogo, o launcher, os shaders `.slangp`, os perfis de áudio, os modelos do upscale B+ (`assets/models`) e o SoundFont do remaster de áudio (`assets/soundfonts`). A partir da v1.0.2 os pacotes trazem também a arte HD do Modo C (conjunto AnimeSharp: `pipeline/manifest.json`, `assets/hd/` e `assets/catalog/`), e a partir da **v2.0.0** passam a usar o motor unificado **SDL3 + `SDL_gpu`** (Direct3D 12 / Vulkan / Metal) com FrameGen nativo (Optical Flow & VDP), nomes dos lutadores no HUD (`--hud-names`) e menu de pausa. A v1.0.0 não trazia os modelos nem o SoundFont, e a v1.0.1 não trazia a arte HD; nessas versões, copie as pastas do repositório para a pasta do jogo. A extração da arte da ROM para o tema do launcher precisa de Python 3 com `numpy` e `Pillow`; sem eles o launcher usa um tema procedural.
 
 ---
 <img width="2048" height="793" alt="ec_20261126_000413" src="https://github.com/user-attachments/assets/b567ff84-a8a2-4e3f-b9ee-e8970c2753ef" />
@@ -172,7 +182,7 @@ Limitações fora do Windows:
 Todas as plataformas precisam de:
 
 - **CMake ≥ 3.16** e um compilador **C11 / C++17**. Ninja é recomendado (opcional no Linux e no macOS).
-- **SDL2** (testado com 2.28.5 no Windows e 2.30 no Linux) e **libpng** (com zlib).
+- **SDL3 (≥ 3.4)** e **libpng** (com zlib). Se `SDL3` não estiver instalado no sistema, o CMake baixa e compila `release-3.4.22` automaticamente via `FetchContent` (junto com as ferramentas de shader `DXC`, `glslang` e `SPIRV-Cross` quando não encontradas no `PATH`).
 - **segagenesisrecomp**, que é um submódulo git em `./segagenesisrecomp/` e tem os seus próprios submódulos. Clone **sempre com `--recursive`**:
 
   ```bash
@@ -191,23 +201,23 @@ Todas as plataformas precisam de:
 
 - Visual Studio 2022 Build Tools (workload "Desenvolvimento para desktop com C++", x64).
 - CMake e Ninja (p.ex. `winget install Kitware.CMake Ninja-build.Ninja`).
-- SDL2 2.28.5 (pacote VC), já incluído em `segagenesisrecomp/runner/external/SDL2/SDL2-2.28.5`.
+- `SDL3` (`release-3.4.22`) e `DXC` são obtidos automaticamente pelo CMake quando ausentes.
 - libpng e zlib via [vcpkg](https://github.com/microsoft/vcpkg), triplet `x64-windows`: `vcpkg install libpng:x64-windows`.
 
 ### Linux (Debian / Ubuntu)
 
 ```bash
-sudo apt install build-essential cmake ninja-build pkg-config libsdl2-dev libpng-dev
-sudo apt install zenity          # opcional: diálogos de arquivo do launcher
+sudo apt install build-essential cmake ninja-build pkg-config libpng-dev zlib1g-dev \
+  libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libwayland-dev libxkbcommon-dev \
+  libasound2-dev libpulse-dev libgl-dev libvulkan-dev git curl
+sudo apt install zenity fakeroot dpkg-dev   # opcionais: diálogos do launcher e geração de .deb
 ```
-
-Fedora: `sudo dnf install gcc-c++ cmake ninja-build SDL2-devel libpng-devel zenity`. Arch: `sudo pacman -S base-devel cmake ninja sdl2 libpng zenity`.
 
 ### macOS
 
 ```bash
 xcode-select --install
-brew install cmake ninja sdl2 libpng
+brew install cmake ninja sdl3 libpng
 ```
 
 ---
@@ -223,11 +233,10 @@ O build gera os executáveis em `build/`: o jogo (`EternalChampionsRecomp`, com 
 ```
 
 - `build.cmd reconfigure` reconfigura o CMake. Argumentos extras vão para o configure, p.ex. `build.cmd reconfigure -DEC_BUILD_LAUNCHER=OFF`.
-- O `build.cmd` tem caminhos fixos da máquina de desenvolvimento (CMake/Ninja do winget e vcpkg em `%TEMP%\opencode\vcpkg`). Em outra máquina, ajuste as variáveis no topo do script ou rode o CMake direto, num *x64 Native Tools Command Prompt*:
+- O `build.cmd` tem caminhos fixos da máquina de desenvolvimento (CMake/Ninja do winget e vcpkg em `%TEMP%\opencode\vcpkg`, com fallback em `%LOCALAPPDATA%\eternalchampions-vcpkg`). Em outra máquina, ajuste as variáveis no topo do script ou rode o CMake direto, num *x64 Native Tools Command Prompt*:
 
   ```bat
   cmake -S game -B build -G Ninja -DCMAKE_BUILD_TYPE=Release ^
-    -DCMAKE_PREFIX_PATH=%CD%/segagenesisrecomp/runner/external/SDL2/SDL2-2.28.5 ^
     -DCMAKE_TOOLCHAIN_FILE=<vcpkg>/scripts/buildsystems/vcpkg.cmake -DVCPKG_TARGET_TRIPLET=x64-windows
   cmake --build build
   ```
@@ -306,7 +315,7 @@ No Windows use `SDL_VIDEODRIVER=dummy` e `SDL_RENDER_DRIVER=software`.
 | Pasta | Conteúdo |
 |---|---|
 | `game/` | Integração do jogo com o runner: `CMakeLists.txt` principal, `game.toml` (configuração do recompilador), vídeo/widescreen, áudio, HD, shaders. |
-| `launcher/` | Launcher SDL2 em C++ (`src/`) e o núcleo do Estúdio de Remaster (`remaster/`). |
+| `launcher/` | Launcher SDL3 em C++ (`src/`) e o núcleo do Estúdio de Remaster (`remaster/`). |
 | `neural/` | Inferência do upscale B+ (`infer/`) e treino dos modelos. |
 | `assets/` | Versionados: `shaders/`, `models/` (pesos do upscale B+ e checkpoints de treino), `soundfonts/` (TimGM6mb, GPL-2.0), os `.toml` de `audio_remaster/` e a arte do Modo C (`hd/sprites`, `hd/planes_v3` e os originais em `catalog/`, o conjunto AnimeSharp do `pipeline/manifest.json`). Os planos Flux, as capturas, os datasets e os MIDIs derivados da ROM ficam fora do git. |
 | `pipeline/` | Manifests e workflows do pipeline de arte HD. |

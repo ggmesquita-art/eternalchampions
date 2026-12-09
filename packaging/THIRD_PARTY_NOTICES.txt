@@ -13,7 +13,7 @@ Componentes incluidos nos binarios ou distribuidos junto:
   licenses/segagenesisrecomp-THIRD-PARTY-LICENSES.md (ymfm, xxHash, minicoro etc.).
   https://github.com/mstan/segagenesisrecomp
 
-- SDL2 - zlib License. https://www.libsdl.org/
+- SDL3 - zlib License. https://www.libsdl.org/
 - libpng - PNG Reference Library License v2. http://www.libpng.org/pub/png/libpng.html
 - zlib - zlib License. https://zlib.net/
 - stb_truetype.h (Linux/macOS) - dominio publico / MIT. https://github.com/nothings/stb

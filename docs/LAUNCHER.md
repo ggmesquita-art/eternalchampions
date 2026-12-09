@@ -70,6 +70,7 @@ Nas telas de opções cada linha mostra a ajuda na parte de baixo, "•" marca v
 | Escala interna (1x–64x) ↻ | `[video] internal_scale` |
 | Backend de vídeo (SDL3) ↻ | `[video] backend` (`auto` / `d3d12` / `vulkan` / `metal` / `opengl` / `software`) |
 | Suavização de movimento (off / 120 / 144 / do monitor) | `[video] presentation_rate` (0 / 120 / 144 / -1) |
+| Método de suavização (Optical Flow GPU / VDP nativo) | `[ec.video] framegen` (`flow` / `vdp`) |
 | Widescreen e proporção (fit, 16:9, 21:9, 32:9) | `[mods.widescreen] enabled`, `aspect` |
 | Widescreen por argumento (vence o ini; `stage` e `W:H` livre só editando o ini) | `[launcher.args] widescreen` → `--widescreen` |
 | Nomes dos lutadores no HUD (P1/P2 abaixo das barras de energia) | `[ec.video] hud_names` (`0` / `1`) |
@@ -163,7 +164,7 @@ Grade 3×3 dos slots 1–9 com miniatura, data/hora e tamanho de `native_save_N.
 
 ### 3.9 Sobre
 
-Versão do launcher (`1.0.0`) e do jogo (`git describe` gerado a cada build; "desconhecida" sem git), aviso de que a ROM não é distribuída, licenças de terceiros (SDL2, libpng/zlib, TinySoundFont, shaders libretro) e o estado do tema (arte extraída ou procedural, §2.2).
+Versão do launcher (`2.0.0`) e do jogo (`git describe` gerado a cada build; "desconhecida" sem git), aviso de que a ROM não é distribuída, licenças de terceiros (SDL3, libpng/zlib, TinySoundFont, shaders libretro) e o estado do tema (arte extraída ou procedural, §2.2).
 
 ---
 

@@ -78,6 +78,7 @@ As variáveis de ambiente permitem configurar drivers de baixo nível da bibliot
 | `EC_BPLUS_CAPTURE` / `EC_BPLUS_CAPTURE_AT` / `EC_BPLUS_CAPTURE_IN` | `<saida.png>` / `<n>` / `<entrada.png>` | Grava a saída 4x do B+ no frame `n` (padrão 1); `EC_BPLUS_CAPTURE_IN` grava também a entrada nativa. Usado pela pré-visualização e pelo extrator de arte do launcher. |
 | `EC_SHADER_VIEWPORT` | `<L>x<A>` (ex.: `3840x2160`) | Diagnóstico/benchmark: simula um monitor de `L`x`A` pixels para o cálculo do tamanho `viewport` da cadeia de shaders (o SDL redimensiona o resultado para a janela real). |
 | `EC_INTERP_STATS` | `1` ou `0` | Imprime no encerramento as estatísticas de captura VDP e hits/cortes da interpolação de subquadros (`[EC_INTERP]`). |
+| `EC_FRAMEGEN` | `flow` ou `vdp` | Método de geração/suavização de quadros quando `presentation_rate > 0`: `flow` (Optical Flow GPU Compute em `SDL_gpu`) ou `vdp` (interpolação VDP nativa rígida). |
 | `EC_HUD_NAMES` | `1` ou `0` | Exibe os nomes de P1 e P2 abaixo das barras de energia durante as lutas (padrão `0`). |
 
 ---
@@ -102,6 +103,7 @@ A precedência de configuração segue rigorosamente a regra: **Flags de Linha d
 | `--pacing` | `<fiber \| accurate>` | Modo de cadência do host (o runner só aceita estes dois; outro valor imprime `[pacing] unknown mode ... using compiled default`). `fiber` (FIBER_FULL): a fibra do jogo roda até o VBlank a cada quadro do host em velocidade total (quadros pesados podem disparar o VBlank mais de uma vez); `accurate` (CYCLE_ACCURATE, padrão compilado): a fibra é limitada ao orçamento de ciclos de um quadro NTSC (127.856), com exatamente um VBlank por quadro do host. |
 | `--target-fps` | `<float>` | Força uma taxa de quadros alvo arbitrária (ex.: `--target-fps 59.94` ou `--target-fps 120.0`). |
 | `--presentation-rate` | `<0 \| 120 \| 144 \| -1>` | Configura a taxa de apresentação/suavização de movimento em Hz (`0` desliga, `-1` acompanha o monitor; adiciona +1 tick de latência visual quando ativo). Env: `GENESIS_PRESENTATION_RATE`; `settings.ini`: `[video] presentation_rate`. |
+| `--framegen` | `<flow \| vdp>` | Seleciona o motor de suavização em alta taxa: `flow` (Optical Flow GPU em `SDL_gpu`) ou `vdp` (interpolação VDP rígida). Env: `EC_FRAMEGEN`; `settings.ini`: `[ec.video] framegen`. |
 
 ### 3.3 Upscale Neural B+ e Modo C (Substituição HD)
 
@@ -289,10 +291,11 @@ dsp_reverb = 0.35
 [ec.video]
 shader_preset = remaster-crisp
 shader_params = hardScan=-10,maskDark=0.4
+framegen = flow        ; flow | vdp (= --framegen)
 hud_names = 1          ; 1 = exibe nomes de P1/P2 abaixo das barras de energia (= --hud-names)
 ```
 
-Equivalem a `--shader-preset` / `--shader-param` / `--hud-names` (aspas externas e comentário final ` ;`/` #` são removidos); a CLI e as variáveis `EC_SHADER_PRESET` / `EC_SHADER_PARAMS` / `EC_HUD_NAMES` têm precedência.
+Equivalem a `--shader-preset` / `--shader-param` / `--framegen` / `--hud-names` (aspas externas e comentário final ` ;`/` #` são removidos); a CLI e as variáveis `EC_SHADER_PRESET` / `EC_SHADER_PARAMS` / `EC_FRAMEGEN` / `EC_HUD_NAMES` têm precedência.
 
 ### 4.4.2 Seções `[ec.bplus]`, `[ec.hd]` e `[ec.game]`
 

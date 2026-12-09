@@ -41,7 +41,7 @@ git -c safe.directory='*' -C "$ROOT" ls-files -z -- assets/hd assets/catalog | (
 # modelos do upscale B+ (so os de runtime: .bin/.onnx; sem checkpoints .pt) e SoundFont
 mkdir -p "$P/assets/models"
 find "$ROOT/assets/models" -maxdepth 1 -type f \( -name '*.bin' -o -name '*.onnx' \) -exec cp {} "$P/assets/models/" \;
-cp -R "$ROOT/assets/soundfonts" "$P/assets/soundfonts"
+git -c safe.directory='*' -C "$ROOT" ls-files -z -- assets/soundfonts | (cd "$ROOT" && tar --null -T - -cf -) | tar -C "$P" -xf -
 cp "$ROOT/README.md" "$ROOT/LICENSE.md" "$ROOT/packaging/THIRD_PARTY_NOTICES.txt" "$P/"
 cp "$ROOT/docs/LAUNCHER.md" "$ROOT/docs/CONFIGURATION_AND_CLI.md" "$P/docs/"
 for f in LICENSE.md PERMISSIONS.md THIRD-PARTY-LICENSES.md; do
