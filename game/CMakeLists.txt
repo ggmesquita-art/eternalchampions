@@ -95,13 +95,8 @@ foreach(sh IN ITEMS bplus_dedither bplus_conv3x3 bplus_upscale)
         set(_hlsl "${EC_SHADER_SRC_DIR}/${sh}.hlsl")
         set(_dxil "${EC_SHADER_OUT_DIR}/${sh}.dxil")
         set(_spv  "${EC_SHADER_OUT_DIR}/${sh}.spv")
-        if(sh STREQUAL "bplus_conv3x3")
-            set(_sm_profile cs_6_2)
-            set(_sm_extra -enable-16bit-types)
-        else()
-            set(_sm_profile cs_6_0)
-            set(_sm_extra)
-        endif()
+        set(_sm_profile cs_6_0)
+        set(_sm_extra)
         add_custom_command(
             OUTPUT "${_dxil}"
             COMMAND "${_ec_dxc}" -T ${_sm_profile} -E main ${_sm_extra} -O3 -Fo "${_dxil}" "${_hlsl}"

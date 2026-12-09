@@ -17,14 +17,17 @@ static inline float box_luma_rgba8(
 {
     int x0 = ox * p.u_scale;
     int y0 = oy * p.u_scale;
+    int step = max(1, p.u_scale / 4);
     float acc = 0.0f;
     float cnt = 0.0f;
     for (int dy = 0; dy < 4; ++dy) {
-        if (dy >= p.u_scale) break;
-        int cy = clamp(y0 + dy, 0, p.u_in_h - 1);
+        int off_y = dy * step;
+        if (off_y >= p.u_scale) break;
+        int cy = clamp(y0 + off_y, 0, p.u_in_h - 1);
         for (int dx = 0; dx < 4; ++dx) {
-            if (dx >= p.u_scale) break;
-            int cx = clamp(x0 + dx, 0, p.u_in_w - 1);
+            int off_x = dx * step;
+            if (off_x >= p.u_scale) break;
+            int cx = clamp(x0 + off_x, 0, p.u_in_w - 1);
             float3 rgb = u_in.read(uint2(cx, cy)).xyz;
             acc += dot(rgb, float3(0.299f, 0.587f, 0.114f));
             cnt += 1.0f;

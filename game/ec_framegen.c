@@ -25,7 +25,7 @@
 #define fg_strcasecmp strcasecmp
 #endif
 
-#define FG_LEVELS 4u
+#define FG_LEVELS 3u
 
 typedef struct LumaDownUniforms {
     int32_t u_in_w;
@@ -78,6 +78,7 @@ typedef struct EcFramegenGpu {
     SDL_GPUComputePipeline *pipe_smooth;
     SDL_GPUComputePipeline *pipe_warp;
 
+    SDL_GPUSampler *smp_linear;
     SDL_GPUTexture *dummy_tex;
 
     SDL_GPUTexture *frame_tex[2];
@@ -163,6 +164,16 @@ int ec_framegen_want_flow(void)
 int ec_framegen_is_gpu_failed(void)
 {
     return s_gpu_failed;
+}
+
+void ec_framegen_notify_no_gpu(void)
+{
+    if (!s_gpu_failed) {
+        s_gpu_failed = 1;
+        fprintf(stderr,
+                "[FRAMEGEN] Optical Flow requires SDL_gpu backend (d3d12/vulkan/metal); "
+                "falling back to VDP interpolation\n");
+    }
 }
 
 void ec_framegen_reset(void)
@@ -313,7 +324,7 @@ static int fg_select_shader_format(
 static SDL_GPUComputePipeline *fg_create_pipe(
     SDL_GPUDevice *dev, SDL_GPUShaderFormat fmt, const char *entry,
     const unsigned char *code, size_t code_size,
-    Uint32 num_ro, Uint32 num_rw, Uint32 num_ubo)
+    Uint32 num_samplers, Uint32 num_ro, Uint32 num_rw, Uint32 num_ubo)
 {
     SDL_GPUComputePipelineCreateInfo pci;
     SDL_zero(pci);
@@ -321,6 +332,7 @@ static SDL_GPUComputePipeline *fg_create_pipe(
     pci.code_size = code_size;
     pci.entrypoint = entry;
     pci.format = fmt;
+    pci.num_samplers = num_samplers;
     pci.num_readonly_storage_textures = num_ro;
     pci.num_readwrite_storage_textures = num_rw;
     pci.num_uniform_buffers = num_ubo;
@@ -382,6 +394,7 @@ static void fg_release_pipelines(EcFramegenGpu *ctx)
 {
     if (!ctx || !ctx->dev)
         return;
+    if (ctx->smp_linear)  { SDL_ReleaseGPUSampler(ctx->dev, ctx->smp_linear); ctx->smp_linear = NULL; }
     if (ctx->dummy_tex)   { SDL_ReleaseGPUTexture(ctx->dev, ctx->dummy_tex); ctx->dummy_tex = NULL; }
     if (ctx->pipe_luma)   { SDL_ReleaseGPUComputePipeline(ctx->dev, ctx->pipe_luma); ctx->pipe_luma = NULL; }
     if (ctx->pipe_search) { SDL_ReleaseGPUComputePipeline(ctx->dev, ctx->pipe_search); ctx->pipe_search = NULL; }
@@ -408,8 +421,9 @@ static EcFramegenGpu *fg_create_ctx(SDL_Renderer *renderer)
 
     if (!SDL_GPUTextureSupportsFormat(dev, SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT,
             SDL_GPU_TEXTURETYPE_2D,
-            SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_READ | SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_WRITE)) {
-        fprintf(stderr, "[FRAMEGEN] device lacks R16G16B16A16_FLOAT compute storage read/write\n");
+            SDL_GPU_TEXTUREUSAGE_SAMPLER | SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_READ |
+            SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_WRITE)) {
+        fprintf(stderr, "[FRAMEGEN] device lacks R16G16B16A16_FLOAT sampler + compute storage\n");
         return NULL;
     }
     if (!SDL_GPUTextureSupportsFormat(dev, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM,
@@ -430,12 +444,22 @@ static EcFramegenGpu *fg_create_ctx(SDL_Renderer *renderer)
     ctx->drv_name = SDL_GetGPUDeviceDriver(dev);
     ctx->fmt_name = fmt_name;
 
-    ctx->pipe_luma   = fg_create_pipe(dev, fmt, entry, luma_c, luma_sz, 1u, 1u, 1u);
-    ctx->pipe_search = fg_create_pipe(dev, fmt, entry, srch_c, srch_sz, 3u, 1u, 1u);
-    ctx->pipe_smooth = fg_create_pipe(dev, fmt, entry, smth_c, smth_sz, 2u, 1u, 1u);
-    ctx->pipe_warp   = fg_create_pipe(dev, fmt, entry, warp_c, warp_sz, 4u, 1u, 1u);
+    ctx->pipe_luma   = fg_create_pipe(dev, fmt, entry, luma_c, luma_sz, 0u, 1u, 1u, 1u);
+    ctx->pipe_search = fg_create_pipe(dev, fmt, entry, srch_c, srch_sz, 0u, 3u, 1u, 1u);
+    ctx->pipe_smooth = fg_create_pipe(dev, fmt, entry, smth_c, smth_sz, 0u, 2u, 1u, 1u);
+    ctx->pipe_warp   = fg_create_pipe(dev, fmt, entry, warp_c, warp_sz, 4u, 0u, 1u, 1u);
 
-    if (!ctx->pipe_luma || !ctx->pipe_search || !ctx->pipe_smooth || !ctx->pipe_warp) {
+    SDL_GPUSamplerCreateInfo sci;
+    SDL_zero(sci);
+    sci.min_filter = SDL_GPU_FILTER_LINEAR;
+    sci.mag_filter = SDL_GPU_FILTER_LINEAR;
+    sci.mipmap_mode = SDL_GPU_SAMPLERMIPMAPMODE_NEAREST;
+    sci.address_mode_u = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+    sci.address_mode_v = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+    sci.address_mode_w = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+    ctx->smp_linear = SDL_CreateGPUSampler(dev, &sci);
+
+    if (!ctx->pipe_luma || !ctx->pipe_search || !ctx->pipe_smooth || !ctx->pipe_warp || !ctx->smp_linear) {
         fprintf(stderr, "[FRAMEGEN] SDL_CreateGPUComputePipeline failed: %s\n", SDL_GetError());
         fg_release_pipelines(ctx);
         free(ctx);
@@ -498,7 +522,9 @@ static int fg_ensure_size(EcFramegenGpu *ctx, unsigned out_w, unsigned out_h,
 
     fg_release_sized(ctx);
 
-    unsigned ds = (out_w >= 1024u) ? 4u : ((out_w >= 640u) ? 2u : 1u);
+    unsigned ds = 1u;
+    while ((out_w / ds) > 256u && ds < 16u)
+        ds *= 2u;
     unsigned lw = out_w / ds;
     unsigned lh = out_h / ds;
     if (lw < 16u) lw = 16u;
@@ -514,6 +540,7 @@ static int fg_ensure_size(EcFramegenGpu *ctx, unsigned out_w, unsigned out_h,
 
     SDL_GPUTextureUsageFlags rw_usage =
         SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_READ | SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_WRITE;
+    SDL_GPUTextureUsageFlags flow_usage = rw_usage | SDL_GPU_TEXTUREUSAGE_SAMPLER;
     SDL_GPUTextureUsageFlags frame_usage =
         SDL_GPU_TEXTUREUSAGE_SAMPLER | SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_READ;
 
@@ -533,10 +560,10 @@ static int fg_ensure_size(EcFramegenGpu *ctx, unsigned out_w, unsigned out_h,
     for (unsigned k = 0; k < FG_LEVELS; ++k) {
         ctx->flow_fwd[k] = fg_create_2d_tex(
             ctx->dev, SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT,
-            rw_usage, ctx->pyr_w[k], ctx->pyr_h[k]);
+            flow_usage, ctx->pyr_w[k], ctx->pyr_h[k]);
         ctx->flow_bwd[k] = fg_create_2d_tex(
             ctx->dev, SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT,
-            rw_usage, ctx->pyr_w[k], ctx->pyr_h[k]);
+            flow_usage, ctx->pyr_w[k], ctx->pyr_h[k]);
         ctx->flow_tmp[k] = fg_create_2d_tex(
             ctx->dev, SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT,
             rw_usage, ctx->pyr_w[k], ctx->pyr_h[k]);
@@ -634,7 +661,7 @@ static void fg_dispatch_flow_direction(
             u.u_h = (int32_t)h;
             u.u_cw = (int32_t)(has_coarse ? ctx->pyr_w[uk + 1u] : 1u);
             u.u_ch = (int32_t)(has_coarse ? ctx->pyr_h[uk + 1u] : 1u);
-            u.u_radius = (uk == FG_LEVELS - 1u) ? 4 : 2;
+            u.u_radius = (uk == 0u) ? 1 : ((uk == FG_LEVELS - 1u) ? 3 : 2);
             u.u_has_coarse = has_coarse;
             u.u_reg = 0.002f;
             SDL_PushGPUComputeUniformData(cmd, 0, &u, (Uint32)sizeof(u));
@@ -678,13 +705,16 @@ static void fg_dispatch_warp(EcFramegenGpu *ctx, SDL_GPUCommandBuffer *cmd,
 
     SDL_GPUComputePass *pass = SDL_BeginGPUComputePass(cmd, &rw, 1, NULL, 0);
     SDL_BindGPUComputePipeline(pass, ctx->pipe_warp);
-    SDL_GPUTexture *ro[4] = {
-        ctx->frame_tex[prev_slot],
-        ctx->frame_tex[curr_slot],
-        ctx->flow_fwd[0],
-        ctx->flow_bwd[0]
-    };
-    SDL_BindGPUComputeStorageTextures(pass, 0, ro, 4);
+    SDL_GPUTextureSamplerBinding bindings[4];
+    bindings[0].texture = ctx->frame_tex[prev_slot];
+    bindings[0].sampler = ctx->smp_linear;
+    bindings[1].texture = ctx->frame_tex[curr_slot];
+    bindings[1].sampler = ctx->smp_linear;
+    bindings[2].texture = ctx->flow_fwd[0];
+    bindings[2].sampler = ctx->smp_linear;
+    bindings[3].texture = ctx->flow_bwd[0];
+    bindings[3].sampler = ctx->smp_linear;
+    SDL_BindGPUComputeSamplers(pass, 0, bindings, 4);
 
     WarpUniforms u;
     memset(&u, 0, sizeof(u));

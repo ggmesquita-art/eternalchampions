@@ -26,6 +26,7 @@ int            ec_framegen_set_mode_str_checked(const char *mode);
 EcFramegenMode ec_framegen_get_mode(void);
 int            ec_framegen_want_flow(void);
 int            ec_framegen_is_gpu_failed(void);
+void           ec_framegen_notify_no_gpu(void);
 
 /* Enable/disable via presentation_configure(presentation_rate != 0). */
 void ec_framegen_configure(int enabled);

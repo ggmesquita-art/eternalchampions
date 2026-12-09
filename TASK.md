@@ -118,7 +118,32 @@
 
 ---
 
-## 5. Arquivo Histórico — Marcos Concluídos (`M0–M10`, `v1.0.0–v1.0.2`)
+## 5. Trilha P (`v2.0.1`) — Otimização Optical Flow & Compatibilidade Linux/macOS/CLI
+
+> **Contexto:** após validação de usuário do release `v2.0.0` em **macOS (Apple M5, Metal)** (`B+ v3_hq + Modo C` funcionando com `fallback=0`, porém `--framegen flow` lento a `1,26` presents/tick) e **Linux** (drivers Vulkan estritos sem `shaderFloat16` + ausência de fallback `flow → vdp` em OpenGL + aliases ignorados em CLI e `--help` desatualizado).
+
+- [x] **P1 — Otimização do Optical Flow GPU (`ec_framegen.c`, `fg_luma_down`, `fg_flow_search`, `fg_warp`)**
+  - Reduzir pirâmide para `FG_LEVELS = 3` com `L0 <= 256` px (`down_scale` dinâmico + `box_luma_rgba8` até `16×` em `4×4` taps).
+  - Cachear patch `3×3` de `u_src` em registradores uma vez por thread e remover `sample_dst_bilerp` do `fg_flow_search.{hlsl,metal}` usando busca em grade inteira (`radius=1` no `L0`, `3` no nível topo, `2` no meio) + refinamento parabólico inteiro.
+  - Migrar `fg_warp.{hlsl,metal}` e `ec_framegen.c` para amostragem bilinear em hardware (`SDL_GPUSampler` + `SDL_BindGPUComputeSamplers`).
+  - *Fechado:* implementado em [`game/ec_framegen.c`](game/ec_framegen.c) e `game/shaders/fg_{luma_down,flow_search,warp}.{hlsl,metal}` (`FG_LEVELS=3`, `L0=199x112` em 16:9 `1592x896`, `radius` 3/2/1, `SDL_BindGPUComputeSamplers` + `SampleLevel`/`sample`), validado em D3D12 (`presents=238 generated=233`) e Vulkan (`presents=238 generated=234` no slot 5 e `presents=118 generated=115` no slot 7) com capturas inspecionadas limpas.
+- [x] **P2 — Remoção de `Float16` / `cs_6_2` no B+ Neural (`bplus_conv3x3.hlsl`, `game/CMakeLists.txt`)**
+  - Trocar `half4` por `float4` em `neural/infer/shaders/bplus_conv3x3.hlsl` e compilar com `cs_6_0` em `game/CMakeLists.txt` para eliminar `OpCapability Float16` do SPIR-V no Linux/Vulkan (preservando `bplus_conv3x3.metal` inalterado para macOS).
+  - *Fechado:* [`neural/infer/shaders/bplus_conv3x3.hlsl`](neural/infer/shaders/bplus_conv3x3.hlsl) e [`game/CMakeLists.txt`](game/CMakeLists.txt) atualizados (`cs_6_0`), SPIR-V validado em runtime sob Vulkan `EC_GPU_DEBUG=1` com `B+ v3_hq` (`fallback=0`, `output=1592x896`) e zero erros de validação.
+- [x] **P3 — Fallback automático `flow → vdp` & Aliases CLI/ENV (`ec_framegen.{h,c}`, `ec_video.c`, `ec_spec.c`)**
+  - Notificar `ec_framegen_notify_no_gpu()` em `ec_video_present_gpu()` quando `SDL_GetGPURendererDevice(renderer) == NULL` (`opengl`/`software`), destravando `ec_interp_render()`.
+  - Unificar `ec_resolve_bplus_model_alias()` e `ec_resolve_hd_manifest_alias()` em `game/ec_spec.c` aplicando em CLI (`--bplus-model`, `--hd-manifest`), ENV (`EC_BPLUS_MODEL`, `EC_HD_MANIFEST`) e `settings.ini`.
+  - *Fechado:* validado em `--video-backend opengl --presentation-rate 120 --framegen flow` (`[FRAMEGEN] Optical Flow requires SDL_gpu backend ... falling back to VDP interpolation` e `[EC_INTERP] calls=180 hits=176 cuts=4`, `interpolated=176`), e aliases `v3_hq`/`animesharp` confirmados via CLI e `EC_BPLUS_MODEL`/`EC_HD_MANIFEST`.
+- [x] **P4 — Sincronia do `--help` (`segagenesisrecomp/runner/main.c`, `game/ec_spec.c`)**
+  - Atualizar `print_runner_usage()` (`--rom`, `--presentation-rate`, `--no-settings`, `--no-live-input`, `--interlace-display <tv|raw>`, `--pacing <fiber|accurate>`) e esclarecer aliases em `g_game_spec.arg_usage`.
+  - *Fechado:* `.\build\EternalChampionsRecomp.exe --help` conferido com todas as flags atualizadas e descrições dos aliases de modelo/manifesto.
+- [x] **P5 — Validação multi-backend, visual e determinismo**
+  - `.\build.cmd` limpo (DXIL + SPIR-V `cs_6_0`), testes D3D12 + Vulkan (`EC_GPU_DEBUG=1` + captura Optical Flow), teste OpenGL `120 Hz` fallback `flow → vdp`, aliases CLI (`--bplus-model v3_hq`), `--help`, `--selftest-ini`, `ec_harness.py` (`det=0/65536`, `png_eq=True`, `misses=(0,0,0,0)`, `wram_diff=0/65536`) e `graphify update .`.
+  - *Fechado:* `.\build.cmd` (`=== BUILD_OK ===`), D3D12 (`generated=233`), Vulkan (`generated=234`/`115`), OpenGL fallback (`interpolated=176`), `--selftest-ini` (`RESULT OK`), `ec_harness.py --quick` (`det=0/65536`, `png_eq=True`, `misses=(0,0,0,0)`, `WS 16:9 wram_diff=0/65536`), `graphify update .` concluídos.
+
+---
+
+## 6. Arquivo Histórico — Marcos Concluídos (`M0–M10`, `v1.0.0–v1.0.2`)
 
 - [x] **M0–M1:** setup, `vasm` 1.9d, Ghidra/REA, disassembly byte-a-byte (`373.204 B`), `ram_map.toml`, arbitragem 4-vias (`BlastEm`/`GPGX`/`ares`/`Native`), mapeamento VDP Reg 11 H-Scroll.
 - [x] **M2–M3:** recompilação estática 100% nativa (`EternalChampionsRecomp`), suíte `17/17` `.ecm` (`det=0/65536`, `png_eq=True`, `misses=(0,0,0,0)`), correção do fim de partida e Duff's device `$05E242`.

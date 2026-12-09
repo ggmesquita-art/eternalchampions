@@ -27,7 +27,7 @@ cbuffer ConvParams : register(b0, space2) {
     float _pad2;
 };
 
-groupshared half4 s_tile[10][TW + 2];
+groupshared float4 s_tile[10][TW + 2];
 
 [numthreads(16, 4, 1)]
 void main(
@@ -47,10 +47,10 @@ void main(
 
     int2 tile_base = int2(bx - 1, by - 1);
 
-    half4 acc[GOK * 4];
+    float4 acc[GOK * 4];
     [unroll]
     for (int k = 0; k < GOK; ++k) {
-        half4 b = (k < nk) ? (half4)b_vec[u_b_offset + go0 + k] : half4(0.0, 0.0, 0.0, 0.0);
+        float4 b = (k < nk) ? b_vec[u_b_offset + go0 + k] : float4(0.0, 0.0, 0.0, 0.0);
         acc[k * 4 + 0] = b;
         acc[k * 4 + 1] = b;
         acc[k * 4 + 2] = b;
@@ -64,12 +64,12 @@ void main(
             int tx = i - ty * (TW + 2);
             int2 q = tile_base + int2(tx, ty);
             s_tile[ty][tx] = (q.x >= 0 && q.x < u_width && q.y >= 0 && q.y < u_height)
-                ? (half4)u_in.Load(int3(q.x, gi_y + q.y, 0))
-                : half4(0.0, 0.0, 0.0, 0.0);
+                ? u_in.Load(int3(q.x, gi_y + q.y, 0))
+                : float4(0.0, 0.0, 0.0, 0.0);
         }
         GroupMemoryBarrierWithGroupSync();
 
-        half4 rowA[4];
+        float4 rowA[4];
         rowA[0] = s_tile[sy + 0][sx + 0];
         rowA[1] = s_tile[sy + 0][sx + 1];
         rowA[2] = s_tile[sy + 0][sx + 2];
@@ -77,7 +77,7 @@ void main(
 
         [unroll]
         for (int ky = 0; ky < 3; ++ky) {
-            half4 rowB[4];
+            float4 rowB[4];
             rowB[0] = s_tile[sy + ky + 1][sx + 0];
             rowB[1] = s_tile[sy + ky + 1][sx + 1];
             rowB[2] = s_tile[sy + ky + 1][sx + 2];
@@ -90,15 +90,15 @@ void main(
                 [unroll]
                 for (int kx = 0; kx < 3; ++kx) {
                     int wi = (wrow + kx) * 4;
-                    half4 c0 = (half4)w_cols[wi + 0];
-                    half4 c1 = (half4)w_cols[wi + 1];
-                    half4 c2 = (half4)w_cols[wi + 2];
-                    half4 c3 = (half4)w_cols[wi + 3];
+                    float4 c0 = w_cols[wi + 0];
+                    float4 c1 = w_cols[wi + 1];
+                    float4 c2 = w_cols[wi + 2];
+                    float4 c3 = w_cols[wi + 3];
 
-                    half4 a0 = rowA[kx];
-                    half4 a1 = rowA[kx + 1];
-                    half4 b0 = rowB[kx];
-                    half4 b1 = rowB[kx + 1];
+                    float4 a0 = rowA[kx];
+                    float4 a1 = rowA[kx + 1];
+                    float4 b0 = rowB[kx];
+                    float4 b1 = rowB[kx + 1];
 
                     acc[k * 4 + 0] += c0 * a0.x + c1 * a0.y + c2 * a0.z + c3 * a0.w;
                     acc[k * 4 + 1] += c0 * a1.x + c1 * a1.y + c2 * a1.z + c3 * a1.w;
@@ -126,7 +126,7 @@ void main(
             for (int px = 0; px < 2; ++px) {
                 int gx = bx + sx + px;
                 if (gx >= u_width) continue;
-                float4 a = float4(acc[k * 4 + py * 2 + px]);
+                float4 a = acc[k * 4 + py * 2 + px];
                 if (u_add_res != 0)
                     a += u_res.Load(int3(gx, out_y, 0));
                 if (u_act != 0)

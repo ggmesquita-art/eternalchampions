@@ -1675,9 +1675,12 @@ static struct SDL_Texture *ec_video_present_gpu(
     if (!ec_video_present_gpu_enabled())
         return NULL;
 
+    int has_gpu_dev = (renderer && SDL_GetGPURendererDevice(renderer) != NULL);
+    if (ec_framegen_want_flow() && !ec_framegen_is_gpu_failed() && !has_gpu_dev)
+        ec_framegen_notify_no_gpu();
     int use_flow = ec_framegen_want_flow() &&
                    !ec_framegen_is_gpu_failed() &&
-                   (SDL_GetGPURendererDevice(renderer) != NULL);
+                   has_gpu_dev;
     if (use_flow && !ec_framegen_needs_base_render())
         return ec_framegen_process(renderer, NULL, argb, width, height, stride_px);
 

@@ -175,6 +175,35 @@ static void ec_resolve_repo_path(const char *rel, char *out, size_t cap)
     snprintf(out, cap, "%s", rel);
 }
 
+static void ec_resolve_bplus_model_alias(const char *val, char *out, size_t cap)
+{
+    static const struct { const char *name; const char *file; } k_models[] = {
+        { "v3_fast",     "assets/models/ec_bplus_v3_fast_weights.bin" },
+        { "v3_hq",       "assets/models/ec_bplus_v3_hq_weights.bin" },
+        { "v3_hq_janai", "assets/models/ec_bplus_v3_hq_janai_weights.bin" },
+        { "v2",          "assets/models/ec_bplus_v2_flux_weights.bin" },
+        { "v1",          "assets/models/ec_bplus_espcn4x_weights.bin" },
+    };
+    const char *rel = val;
+    for (size_t i = 0; i < sizeof(k_models) / sizeof(k_models[0]); ++i) {
+        if (!_stricmp(val, k_models[i].name)) {
+            rel = k_models[i].file;
+            break;
+        }
+    }
+    if (rel != val) ec_resolve_repo_path(rel, out, cap);
+    else snprintf(out, cap, "%s", val);
+}
+
+static void ec_resolve_hd_manifest_alias(const char *val, char *out, size_t cap)
+{
+    const char *rel = val;
+    if (!_stricmp(val, "animesharp")) rel = "pipeline/manifest.json";
+    else if (!_stricmp(val, "flux"))  rel = "pipeline/manifest_flux.json";
+    if (rel != val) ec_resolve_repo_path(rel, out, cap);
+    else snprintf(out, cap, "%s", val);
+}
+
 /* [ec.bplus] / [ec.hd] / [ec.game] do settings.ini. Precedencia CLI > env > ini. */
 static void ec_ini_enhance_key(const char *section, const char *key, const char *val)
 {
@@ -188,18 +217,7 @@ static void ec_ini_enhance_key(const char *section, const char *key, const char 
             else fprintf(stderr, "[EC] settings.ini [ec.bplus] enabled invalido: '%s' (0|1)\n", val);
         } else if (strcmp(key, "model") == 0) {
             if (s_enh_cli_bits & EC_CLI_BPLUS_MODEL || ec_env_set("EC_BPLUS_MODEL")) return;
-            static const struct { const char *name; const char *file; } k_models[] = {
-                { "v3_fast", "assets/models/ec_bplus_v3_fast_weights.bin" },
-                { "v3_hq", "assets/models/ec_bplus_v3_hq_weights.bin" },
-                { "v3_hq_janai", "assets/models/ec_bplus_v3_hq_janai_weights.bin" },
-                { "v2", "assets/models/ec_bplus_v2_flux_weights.bin" },
-                { "v1", "assets/models/ec_bplus_espcn4x_weights.bin" },
-            };
-            const char *rel = val;
-            for (size_t i = 0; i < sizeof(k_models) / sizeof(k_models[0]); ++i)
-                if (!_stricmp(val, k_models[i].name)) rel = k_models[i].file;
-            if (rel != val) ec_resolve_repo_path(rel, path, sizeof(path));
-            else snprintf(path, sizeof(path), "%s", val);
+            ec_resolve_bplus_model_alias(val, path, sizeof(path));
             ec_video_set_bplus_model(path);
         } else if (strcmp(key, "backend") == 0) {
             if (s_enh_cli_bits & EC_CLI_BPLUS_BACKEND || ec_env_set("EC_BPLUS_BACKEND")) return;
@@ -222,11 +240,7 @@ static void ec_ini_enhance_key(const char *section, const char *key, const char 
     } else if (strcmp(section, "hd") == 0) {
         if (strcmp(key, "manifest") == 0) {
             if (s_enh_cli_bits & EC_CLI_HD_MANIFEST || ec_env_set("EC_HD_MANIFEST")) return;
-            const char *rel = val;
-            if (!_stricmp(val, "animesharp")) rel = "pipeline/manifest.json";
-            else if (!_stricmp(val, "flux")) rel = "pipeline/manifest_flux.json";
-            if (rel != val) ec_resolve_repo_path(rel, path, sizeof(path));
-            else snprintf(path, sizeof(path), "%s", val);
+            ec_resolve_hd_manifest_alias(val, path, sizeof(path));
             if (ec_video_load_hd_manifest(path) < 0)
                 fprintf(stderr, "[EC] settings.ini [ec.hd] manifest nao carregado: '%s'\n", path);
         } else if (strcmp(key, "mode") == 0) {
@@ -413,9 +427,22 @@ static void ec_on_post_reset(void)
     /* Patches de ROM opt-in (clamp do Background + lista de nomes off-label). */
     ec_boss_apply_rom_patches();
 
-    const char *manifest = getenv("EC_HD_MANIFEST");
-    if (manifest && *manifest)
-        (void)ec_video_load_hd_manifest(manifest);
+    if (!(s_enh_cli_bits & EC_CLI_HD_MANIFEST)) {
+        const char *manifest = getenv("EC_HD_MANIFEST");
+        if (manifest && *manifest) {
+            char mpath[1024];
+            ec_resolve_hd_manifest_alias(manifest, mpath, sizeof(mpath));
+            (void)ec_video_load_hd_manifest(mpath);
+        }
+    }
+    if (!(s_enh_cli_bits & EC_CLI_BPLUS_MODEL)) {
+        const char *env_bm = getenv("EC_BPLUS_MODEL");
+        if (env_bm && *env_bm) {
+            char mpath[1024];
+            ec_resolve_bplus_model_alias(env_bm, mpath, sizeof(mpath));
+            ec_video_set_bplus_model(mpath);
+        }
+    }
 
     /* Host-side audio remaster / studio DSP initialization (default: off). */
     ec_audio_init();
@@ -615,13 +642,8 @@ static int ec_handle_arg(const char *key, const char *val)
     else if (strcmp(key, "--hd-manifest") == 0) s_enh_cli_bits |= EC_CLI_HD_MANIFEST;
     else if (strcmp(key, "--hd-mode") == 0) s_enh_cli_bits |= EC_CLI_HD_MODE;
     if (strcmp(key, "--hd-manifest") == 0 && val && *val) {
-        /* mesmos apelidos do [ec.hd] manifest do settings.ini */
-        const char *rel = val;
         char path[1024];
-        if (!_stricmp(val, "animesharp")) rel = "pipeline/manifest.json";
-        else if (!_stricmp(val, "flux")) rel = "pipeline/manifest_flux.json";
-        if (rel != val) ec_resolve_repo_path(rel, path, sizeof(path));
-        else snprintf(path, sizeof(path), "%s", val);
+        ec_resolve_hd_manifest_alias(val, path, sizeof(path));
         (void)ec_video_load_hd_manifest(path);
         return 2;
     }
@@ -638,7 +660,9 @@ static int ec_handle_arg(const char *key, const char *val)
         return 1;
     }
     if (strcmp(key, "--bplus-model") == 0 && val && *val) {
-        ec_video_set_bplus_model(val);
+        char path[1024];
+        ec_resolve_bplus_model_alias(val, path, sizeof(path));
+        ec_video_set_bplus_model(path);
         ec_video_enable_bplus(1);
         return 2;
     }
@@ -913,7 +937,7 @@ const GameSpec g_game_spec = {
     .on_post_reset         = ec_on_post_reset,
     .on_state_loaded       = ec_on_state_loaded,
     .handle_arg            = ec_handle_arg,
-    .arg_usage             = "--hd-manifest <path> | --hd-mode <off|planes|all> | --neural-bplus | --bplus-model <bin> | --bplus-backend <auto|gpu|cuda> | --bplus-budget-ms <ms> | --bplus-intensity <f> | --bplus-dedither <off|cbod|both> | --shader-preset <off|nome|caminho.slangp> | --shader-param <NOME=valor> | --framegen <flow|vdp> | --hud-names | --no-hud-names | --unlock-boss | --audio-remaster <off|dsp|hybrid|ost> | --audio-sf2 <path> | --audio-profiles-dir <dir> | --audio-bgm-vol <f> | --audio-sfx-vol <f> | --audio-chip-blend <f> | --audio-dsp-reverb <f>",
+    .arg_usage             = "--hd-manifest <animesharp|flux|path> | --hd-mode <off|planes|all> | --neural-bplus | --bplus-model <v3_fast|v3_hq|v3_hq_janai|v2|v1|path> | --bplus-backend <auto|gpu|cuda> | --bplus-budget-ms <ms> | --bplus-intensity <f> | --bplus-dedither <off|cbod|both> | --shader-preset <off|nome|caminho.slangp> | --shader-param <NOME=valor> | --framegen <flow|vdp> | --hud-names | --no-hud-names | --unlock-boss | --audio-remaster <off|dsp|hybrid|ost> | --audio-sf2 <path> | --audio-profiles-dir <dir> | --audio-bgm-vol <f> | --audio-sfx-vol <f> | --audio-chip-blend <f> | --audio-dsp-reverb <f>",
     .instruction_hook      = ec_instruction_hook,
     .rb_state_save         = ec_boss_rb_state_save,
     .rb_state_load         = ec_boss_rb_state_load,

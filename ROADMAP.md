@@ -102,6 +102,14 @@ Substitui os passos `V0`–`V7` de [`docs/FRAMEGEN_ROADMAP.md`](docs/FRAMEGEN_RO
   - **Renderização & compatibilidade:** módulo dedicado `game/ec_hud_names.{h,c}` injetado em `ec_video_overlay_scanline()` ([`game/ec_video.c`](game/ec_video.c)) e replicado nos subquadros de `ec_interp_render()` ([`game/ec_interp.c`](game/ec_interp.c)), garantindo suporte automático em 4:3, Widescreen (`16:9`/`21:9`/`32:9`/`fit`), B+, Modo C, shaders `.slangp`, FrameGen (`flow`/`vdp`), software e headless. Tipografia pixel 5×7 caixa alta completa (`A–Z`, `0–9`, `-`, `:`, espaço) com contorno preto 1 px e preenchimento dourado/marfim de alto contraste.
   - **Exposição opt-in:** `--hud-names` / `--no-hud-names`, `EC_HUD_NAMES=0|1`, `[ec.video] hud_names = 0|1` em `settings.ini` e toggle dedicado no launcher ([`launcher/src/schema.cpp`](launcher/src/schema.cpp), [`launcher/src/screens/settings_screens.cpp`](launcher/src/screens/settings_screens.cpp), [`docs/CONFIGURATION_AND_CLI.md`](docs/CONFIGURATION_AND_CLI.md), [`docs/LAUNCHER.md`](docs/LAUNCHER.md)).
 
+### Fase 6 — Trilha P (`v2.0.1`): Otimização Optical Flow & Compatibilidade Multiplataforma
+- **Baseline macOS (`v2.0.0`, Apple M5 / Metal):** validados `B+ v3_hq + Modo C` em `16:9` (`3449` quadros, `fallback=0`, `plane_hd=62.7% px`, `output=1424x896`); no modo `--framegen flow`, o bottleneck de compute foi diagnosticado em `1,26` apresentações/tick (`ticks=1451 presents=1835`, `L0=356x224`) por excesso de leituras por software (`sample_dst_bilerp` / `sample_bilerp`).
+- **P1 — Otimização Optical Flow GPU:** limitar `L0 <= 256` px de largura (`FG_LEVELS = 3`), cachear o patch `3×3` de `u_src` uma única vez, usar busca em grade inteira no `fg_flow_search.{hlsl,metal}` (`radius=1` no `L0`) e amostragem bilinear em hardware (`SDL_GPUSampler` + `SampleLevel`/Metal `sample`) no `fg_warp.{hlsl,metal}` (~30–40× menos leituras de textura).
+- **P2 — Remoção de `Float16` (`cs_6_2`) no Vulkan:** converter `bplus_conv3x3.hlsl` de `half4` → `float4` com perfil `cs_6_0` para eliminar `OpCapability Float16` em drivers Vulkan estritos no Linux, mantendo `.metal` em `half4` nativo para macOS.
+- **P3 — Fallback `flow → vdp` & Aliases CLI/ENV:** acionar fallback automático para interpolação VDP em backends sem `SDL_gpu` (`opengl`/`software`) e resolver aliases (`v3_hq`, `v3_fast`, `animesharp`, `flux`, etc.) em `--bplus-model` / `EC_BPLUS_MODEL` e `--hd-manifest` / `EC_HD_MANIFEST`.
+- **P4 — Sincronia `--help`:** incluir `--rom`, `--presentation-rate`, `--no-settings`, `--no-live-input` e corrigir `--interlace-display` (`tv, raw`) e `--pacing` (`fiber, accurate`).
+- **P5 — Validação multi-backend:** build limpo (`.\build.cmd`), D3D12 + Vulkan (`EC_GPU_DEBUG=1`), fallback OpenGL `120 Hz`, `--help`, `--selftest-ini` e regressão no harness.
+
 ---
 
 ## 4. Decisões Arquiteturais Registradas

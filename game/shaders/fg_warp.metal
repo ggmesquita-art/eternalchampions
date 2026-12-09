@@ -12,21 +12,6 @@ struct WarpParams {
     float _pad0;
 };
 
-static inline float4 sample_bilerp(
-    texture2d<float, access::read> tex, float2 uv, int w, int h)
-{
-    float2 sc = clamp(uv * float2((float)w, (float)h) - 0.5f,
-                      float2(0.0f), float2((float)(w - 1), (float)(h - 1)));
-    int2 p0 = int2(floor(sc));
-    int2 p1 = min(p0 + int2(1, 1), int2(w - 1, h - 1));
-    float2 f = sc - float2(p0);
-    float4 c00 = tex.read(uint2(p0.x, p0.y));
-    float4 c10 = tex.read(uint2(p1.x, p0.y));
-    float4 c01 = tex.read(uint2(p0.x, p1.y));
-    float4 c11 = tex.read(uint2(p1.x, p1.y));
-    return mix(mix(c00, c10, f.x), mix(c01, c11, f.x), f.y);
-}
-
 static inline float rgb_diff(float3 a, float3 b) {
     float3 d = abs(a - b);
     return max(d.x, max(d.y, d.z));
@@ -34,11 +19,15 @@ static inline float rgb_diff(float3 a, float3 b) {
 
 kernel void main0(
     constant WarpParams& p [[buffer(0)]],
-    texture2d<float, access::read>  u_prev     [[texture(0)]],
-    texture2d<float, access::read>  u_curr     [[texture(1)]],
-    texture2d<float, access::read>  u_flow_fwd [[texture(2)]],
-    texture2d<float, access::read>  u_flow_bwd [[texture(3)]],
-    texture2d<float, access::write> u_out      [[texture(4)]],
+    texture2d<float, access::sample> u_prev     [[texture(0)]],
+    texture2d<float, access::sample> u_curr     [[texture(1)]],
+    texture2d<float, access::sample> u_flow_fwd [[texture(2)]],
+    texture2d<float, access::sample> u_flow_bwd [[texture(3)]],
+    sampler s_prev     [[sampler(0)]],
+    sampler s_curr     [[sampler(1)]],
+    sampler s_flow_fwd [[sampler(2)]],
+    sampler s_flow_bwd [[sampler(3)]],
+    texture2d<float, access::write>  u_out      [[texture(4)]],
     uint3 dtid [[thread_position_in_grid]])
 {
     int ox = (int)dtid.x;
@@ -48,8 +37,8 @@ kernel void main0(
     float t = clamp(p.u_phase, 0.0f, 1.0f);
     float2 uv = (float2((float)ox, (float)oy) + 0.5f) / float2((float)p.u_out_w, (float)p.u_out_h);
 
-    float4 prev0 = u_prev.read(uint2(ox, oy));
-    float4 curr0 = u_curr.read(uint2(ox, oy));
+    float4 prev0 = u_prev.sample(s_prev, uv, level(0.0f));
+    float4 curr0 = u_curr.sample(s_curr, uv, level(0.0f));
     float err0 = rgb_diff(prev0.xyz, curr0.xyz);
 
     if (p.u_is_arena > 0.5f && uv.y < p.u_hud_top && err0 < 0.05f) {
@@ -58,17 +47,17 @@ kernel void main0(
     }
 
     float2 l0_scale = float2((float)p.u_l0_w, (float)p.u_l0_h);
-    float2 fwd_l0 = sample_bilerp(u_flow_fwd, uv, p.u_l0_w, p.u_l0_h).xy;
-    float2 bwd_l0 = sample_bilerp(u_flow_bwd, uv, p.u_l0_w, p.u_l0_h).xy;
+    float2 fwd_l0 = u_flow_fwd.sample(s_flow_fwd, uv, level(0.0f)).xy;
+    float2 bwd_l0 = u_flow_bwd.sample(s_flow_bwd, uv, level(0.0f)).xy;
     float2 v1_uv = fwd_l0 / l0_scale;
     float2 vb_uv = bwd_l0 / l0_scale;
 
-    float4 p1 = sample_bilerp(u_prev, uv - v1_uv * t,          p.u_out_w, p.u_out_h);
-    float4 c1 = sample_bilerp(u_curr, uv + v1_uv * (1.0f - t), p.u_out_w, p.u_out_h);
+    float4 p1 = u_prev.sample(s_prev, uv - v1_uv * t,          level(0.0f));
+    float4 c1 = u_curr.sample(s_curr, uv + v1_uv * (1.0f - t), level(0.0f));
     float err1 = rgb_diff(p1.xyz, c1.xyz);
 
-    float4 p2 = sample_bilerp(u_prev, uv + vb_uv * t,          p.u_out_w, p.u_out_h);
-    float4 c2 = sample_bilerp(u_curr, uv - vb_uv * (1.0f - t), p.u_out_w, p.u_out_h);
+    float4 p2 = u_prev.sample(s_prev, uv + vb_uv * t,          level(0.0f));
+    float4 c2 = u_curr.sample(s_curr, uv - vb_uv * (1.0f - t), level(0.0f));
     float err2 = rgb_diff(p2.xyz, c2.xyz);
 
     bool pick1 = (err1 <= err2);
@@ -83,7 +72,7 @@ kernel void main0(
         return;
     }
 
-    float2 bwd_at_c = sample_bilerp(u_flow_bwd, uv + v_best_uv * (1.0f - t), p.u_l0_w, p.u_l0_h).xy;
+    float2 bwd_at_c = u_flow_bwd.sample(s_flow_bwd, uv + v_best_uv * (1.0f - t), level(0.0f)).xy;
     float  fb_err   = length(v_best_l0 + bwd_at_c);
 
     float3 out_rgb;

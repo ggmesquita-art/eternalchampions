@@ -18,16 +18,19 @@ cbuffer LumaDownParams : register(b0, space2) {
 float box_luma_rgba8(int ox, int oy) {
     int x0 = ox * u_scale;
     int y0 = oy * u_scale;
+    int step = max(1, u_scale / 4);
     float acc = 0.0;
     float cnt = 0.0;
     [unroll]
     for (int dy = 0; dy < 4; ++dy) {
-        if (dy >= u_scale) break;
-        int cy = clamp(y0 + dy, 0, u_in_h - 1);
+        int off_y = dy * step;
+        if (off_y >= u_scale) break;
+        int cy = clamp(y0 + off_y, 0, u_in_h - 1);
         [unroll]
         for (int dx = 0; dx < 4; ++dx) {
-            if (dx >= u_scale) break;
-            int cx = clamp(x0 + dx, 0, u_in_w - 1);
+            int off_x = dx * step;
+            if (off_x >= u_scale) break;
+            int cx = clamp(x0 + off_x, 0, u_in_w - 1);
             float3 rgb = u_in.Load(int3(cx, cy, 0)).rgb;
             acc += dot(rgb, float3(0.299, 0.587, 0.114));
             cnt += 1.0;
